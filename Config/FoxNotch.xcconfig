@@ -1,0 +1,28 @@
+// Shared build settings for FOXNOTCH.
+// Per-developer settings (e.g. DEVELOPMENT_TEAM) go in Config/Local.xcconfig,
+// which is gitignored. See Config/Local.xcconfig.example.
+
+MARKETING_VERSION = 1.0.0
+CURRENT_PROJECT_VERSION = 1
+PRODUCT_BUNDLE_IDENTIFIER = com.foxnotch.app
+// Shown in Finder, the menu bar and alerts.
+FOXNOTCH_DISPLAY_NAME = FOXNOTCH
+
+// Release channel (Info.plist, read by AppIdentity). A non-stable build
+// configuration overrides all of these, so its app keeps its own
+// preferences (bundle id), files (support folder), version and updates.
+FN_CHANNEL = stable
+FN_CHANNEL_BADGE =
+FN_VERSION_LABEL = $(MARKETING_VERSION)
+FN_SUPPORT_FOLDER = FoxNotch
+FN_INSTALL_NAME = FoxNotch
+// Update checks read this repository's GitHub Releases.
+FN_GITHUB_REPOSITORY = Tanish-o/foxnotch
+MACOSX_DEPLOYMENT_TARGET = 15.0
+
+// Ad-hoc ("Sign to Run Locally") unless Local.xcconfig sets a team.
+CODE_SIGN_STYLE = Automatic
+CODE_SIGN_IDENTITY = -
+DEVELOPMENT_TEAM =
+
+#include? "Local.xcconfig"

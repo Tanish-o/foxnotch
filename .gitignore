@@ -1,0 +1,17 @@
+# macOS
+.DS_Store
+
+# Xcode
+build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+*.xcscmblueprint
+*.moved-aside
+
+# Local signing overrides (each developer sets their own team)
+Config/Local.xcconfig
+
+# Release artifacts
+*.dmg
+dist/
