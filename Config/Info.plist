@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>$(FOXNOTCH_DISPLAY_NAME)</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.utilities</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>Open source under the MIT License.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>FOXNOTCH shows your upcoming events in the island. Calendar data never leaves your Mac.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>FOXNOTCH shows a short message in the island when a Bluetooth device connects or disconnects. Nothing leaves your Mac.</string>
+	<key>NSLocationUsageDescription</key>
+	<string>macOS only reveals the Wi-Fi network name to apps with Location access. FOXNOTCH uses it only to show the network name in the island and never uses your location.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>macOS only reveals the Wi-Fi network name to apps with Location access. FOXNOTCH uses it only to show the network name in the island and never uses your location.</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>FOXNOTCH reads the current track and sends play, pause, next and previous commands to Music and Spotify.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>FOXNOTCH shows downloads in progress in the island. It only looks at file names and sizes; nothing leaves your Mac.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>You chose a folder on the Desktop for FOXNOTCH to watch for downloads. It only looks at file names and sizes; nothing leaves your Mac.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>You chose a folder in Documents for FOXNOTCH to watch for downloads. It only looks at file names and sizes; nothing leaves your Mac.</string>
+	<key>FNGitHubRepository</key>
+	<string>$(FN_GITHUB_REPOSITORY)</string>
+	<key>FNChannel</key>
+	<string>$(FN_CHANNEL)</string>
+	<key>FNChannelBadge</key>
+	<string>$(FN_CHANNEL_BADGE)</string>
+	<key>FNVersionLabel</key>
+	<string>$(FN_VERSION_LABEL)</string>
+	<key>FNSupportFolder</key>
+	<string>$(FN_SUPPORT_FOLDER)</string>
+	<key>FNInstallName</key>
+	<string>$(FN_INSTALL_NAME)</string>
+</dict>
+</plist>

@@ -1,0 +1,14 @@
+// Copy to Config/Local.xcconfig and fill in your Apple team ID.
+// Signing with a real (free) Apple Development certificate keeps macOS
+// permissions (Automation, Calendar) granted across rebuilds.
+// Ad-hoc signed builds lose them every time the binary changes.
+
+DEVELOPMENT_TEAM = ABCDE12345
+CODE_SIGN_IDENTITY = Apple Development
+
+// Alternatively, with a self-signed certificate (no Apple account):
+//   CODE_SIGN_STYLE = Manual
+//   CODE_SIGN_IDENTITY = FOXNOTCH Development
+//   DEVELOPMENT_TEAM =
+//   ENABLE_DEBUG_DYLIB = NO
+// See DOCUMENTATION/TECHNICAL_NOTES.md › Signing.
