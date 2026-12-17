@@ -235,8 +235,9 @@ enum HomeSelfTest {
         let added = manager.add(.analogClock)
         check(added == nil, "no room in the full default layout: not added")
         manager.setCanvasHeight(220)
-        check(manager.rects(of: manager.editingLayout).values.map(\.size).sorted { $0.width < $1.width } ==
-              manager.rects(of: original.active).values.map(\.size).sorted { $0.width < $1.width }, "taller canvas keeps widget sizes")
+        // Compared widget by widget: sorting by width left equal widths in random order.
+        check(manager.rects(of: manager.editingLayout).mapValues(\.size) == manager.rects(of: original.active).mapValues(\.size),
+              "taller canvas keeps widget sizes")
         let added2 = manager.add(.analogClock)
         check(added2 != nil && manager.editingLayout.widgets.last?.id == added2, "added on top, once there is room")
         check(manager.live == original.active, "island keeps the saved layout while editing")

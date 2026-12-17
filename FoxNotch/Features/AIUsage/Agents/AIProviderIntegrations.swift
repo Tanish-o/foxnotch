@@ -49,27 +49,20 @@ struct CodexIntegration: AIAgentIntegration {
 /// (`oauthAccount`: name and plan, no credentials) counts as signed in too.
 /// Only these profile fields are read from that file.
 ///
-/// Usage: Claude Code has no command or API that reports plan limits. The
-/// one documented source is the data it gives a status-line command
-/// (`rate_limits.five_hour` / `seven_day`, Pro/Max/Ultra plans). With the
-/// user's permission FOXNOTCH registers itself as that command
-/// (`ClaudeStatusLineBridge`); the numbers then update while Claude Code
-/// sessions run.
+/// Usage, in this order (each labelled with how fresh it is):
+/// 1. Live: Claude Code's own `get_usage` control request
+///    (`ClaudeUsageClient`), which Claude Code answers with its sign-in.
+///    On by default (Settings › AI Agents); retried with backoff.
+/// 2. Cached: the limits Claude Code last gave FOXNOTCH's status-line
+///    command, if the user connected it (`ClaudeStatusLineBridge`).
+/// 3. Local: Claude Code's own `stats-cache.json` totals and hook turn
+///    counts, without limits.
 struct ClaudeCodeIntegration: AIAgentIntegration {
     let id = "claude-code"
     let providerID = "anthropic"
     let name = "Claude Code"
     let kind = AIAgentKind.commandLine
-
-    var usageSupport: AIAgentUsageSupport {
-        switch ClaudeStatusLineBridge.state {
-        case .connected: .supported
-        case .available:
-            .needsConnection("Connect FOXNOTCH to Claude Code's status line to see your session and weekly limits.")
-        case .otherStatusLine:
-            .notSupported("Your Claude Code status line is already in use, so FOXNOTCH can't read limits without replacing it.")
-        }
-    }
+    let usageSupport = AIAgentUsageSupport.supported
 
     func locate() -> AIAgentInstallation? {
         AIAgentDiscoveryService.findExecutable(named: ["claude"])
@@ -96,46 +89,56 @@ struct ClaudeCodeIntegration: AIAgentIntegration {
     }
 
     func fetchUsage(_ installation: AIAgentInstallation) async throws -> AIAgentUsage {
-        let stats = ClaudeStatusLineBridge.readStatsCacheSummary()
-        let hookCounts = AgentHookBridge.counts(for: .claude)
+        var liveNote: String?
+        switch await ClaudeLiveLimits.shared.read(executable: installation.location) {
+        case .report(let report) where !report.windows.isEmpty:
+            return AIAgentUsage(plan: report.plan, windows: report.windows.map {
+                AIAgentUsage.Window(label: $0.label, usedPercent: $0.usedPercent, resetsAt: $0.resetsAt, minutes: $0.minutes)
+            }, limitReached: report.windows.contains { $0.usedPercent >= 100 },
+               source: "Claude Code (get_usage)", asOf: report.observedAt, freshness: .live)
+        case .report:
+            liveNote = "Claude Code reports no plan limits for this sign-in."
+        case .failed(let note):
+            liveNote = note
+        case .skipped:
+            break
+        }
         do {
             var usage = try ClaudeStatusLineBridge.readUsage()
-            if usage.lifetimeTokens == nil, let tokens = stats?.tokens, tokens > 0 {
-                usage.lifetimeTokens = tokens
-            }
-            if let today = stats?.todayTokens, today > 0 {
-                usage.notes.insert("Today: \(AIUsageFormat.tokens(today))", at: 0)
-            }
+            if let liveNote { usage.notes.append(liveNote) }
             return usage
         } catch AIAgentError.waiting(let message) {
-            let sessionNotes = ClaudeStatusLineBridge.readSessionNotes()
-            if stats != nil || sessionNotes != nil || hookCounts != nil {
-                var notes: [String] = []
-                if let sessionNotes {
-                    notes.append(contentsOf: sessionNotes.notes)
-                }
-                if let stats {
-                    var parts: [String] = []
-                    if stats.todayTokens > 0 { parts.append("Today: \(AIUsageFormat.tokens(stats.todayTokens))") }
-                    if let sessions = stats.sessions { parts.append("\(sessions) sessions") }
-                    if let messages = stats.messages { parts.append("\(messages) msgs") }
-                    if !parts.isEmpty { notes.append(parts.joined(separator: " · ")) }
-                } else if let hookCounts {
-                    notes.append("Today: \(hookCounts.today) turns · \(hookCounts.total) total")
-                }
-                notes.append(message)
-                let asOf = sessionNotes?.asOf ?? stats?.asOf ?? hookCounts?.updatedAt ?? Date()
-                return AIAgentUsage(
-                    windows: [],
-                    limitReached: false,
-                    notes: notes,
-                    lifetimeTokens: (stats?.tokens ?? 0) > 0 ? stats?.tokens : nil,
-                    source: sessionNotes != nil ? "Claude Code" : (stats != nil ? "Claude Code (stats-cache)" : "Claude Code (hooks)"),
-                    asOf: asOf
-                )
-            }
-            throw AIAgentError.waiting(message)
+            return try localUsage(waitingMessage: liveNote ?? message)
         }
+    }
+
+    /// Without limits: Claude Code's own totals and FOXNOTCH's hook counts.
+    private func localUsage(waitingMessage message: String) throws -> AIAgentUsage {
+        let stats = ClaudeStatusLineBridge.readStatsCacheSummary()
+        let hookCounts = AgentHookBridge.counts(for: .claude)
+        let sessionNotes = ClaudeStatusLineBridge.readSessionNotes()
+        guard stats != nil || sessionNotes != nil || hookCounts != nil else { throw AIAgentError.waiting(message) }
+        var notes: [String] = []
+        if let sessionNotes { notes.append(contentsOf: sessionNotes.notes) }
+        if let stats {
+            var parts: [String] = []
+            if let sessions = stats.sessions { parts.append("\(sessions) sessions") }
+            if let messages = stats.messages { parts.append("\(messages) msgs") }
+            if !parts.isEmpty { notes.append(parts.joined(separator: " · ")) }
+        } else if let hookCounts {
+            notes.append("Today: \(hookCounts.today) turns · \(hookCounts.total) total")
+        }
+        notes.append(message)
+        return AIAgentUsage(
+            windows: [],
+            limitReached: false,
+            notes: notes,
+            // Claude Code's own all-time total (its /stats cache).
+            lifetimeTokens: (stats?.tokens ?? 0) > 0 ? stats?.tokens : nil,
+            source: sessionNotes != nil ? "Claude Code status line" : (stats != nil ? "Claude Code stats cache" : "FOXNOTCH hooks"),
+            asOf: sessionNotes?.asOf ?? stats?.asOf ?? hookCounts?.updatedAt ?? Date(),
+            freshness: .local
+        )
     }
 
     func isRunning(_ installation: AIAgentInstallation, processes: RunningProcesses) -> Bool? {
@@ -183,7 +186,7 @@ struct GeminiCLIIntegration: AIAgentIntegration {
     let kind = AIAgentKind.commandLine
 
     let usageSupport = AIAgentUsageSupport.notSupported(
-        "Google publishes no Gemini usage or quota for the CLI, the Gemini app or Antigravity."
+        "Google publishes no Gemini quota for the CLI or the app; token history comes from the CLI's own session files."
     )
 
     /// Only the content-free turn counts from FOXNOTCH's own task hooks

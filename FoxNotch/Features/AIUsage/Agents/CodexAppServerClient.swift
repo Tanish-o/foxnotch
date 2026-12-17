@@ -82,6 +82,9 @@ enum CodexAppServerClient {
 
         guard let rateLimits else {
             if timedOut { throw AIAgentError.timedOut }
+            if let account, account["account"] is NSNull || (account["account"] == nil && account["requiresOpenaiAuth"] as? Bool == true) {
+                throw AIAgentError.signedOut
+            }
             throw AIAgentError.failed(Self.friendly(rateLimitError))
         }
         var result = parse(rateLimits: rateLimits, usage: usage)
@@ -99,21 +102,42 @@ enum CodexAppServerClient {
         if message.localizedCaseInsensitiveContains("auth") || message.localizedCaseInsensitiveContains("login") {
             return "Sign in to Codex to see usage"
         }
+        if message.localizedCaseInsensitiveContains("method not found") || message.localizedCaseInsensitiveContains("unknown variant") {
+            return "This Codex version can't report usage: update Codex"
+        }
         return "Codex didn't report usage"
     }
 
+    /// Parses `account/rateLimits/read` and `account/usage/read` (schemas:
+    /// `codex app-server generate-json-schema`, Codex 0.178.0:
+    /// `GetAccountRateLimitsResponse`, `GetAccountTokenUsageResponse`).
     static func parse(rateLimits result: [String: Any], usage: [String: Any]?) -> AIAgentUsage {
-        let limits = result["rateLimits"] as? [String: Any] ?? [:]
+        // The multi-bucket view keyed by limit id ("codex" is the account's
+        // own); `rateLimits` mirrors the single historical bucket.
+        let byID = result["rateLimitsByLimitId"] as? [String: Any]
+        let limits = byID?["codex"] as? [String: Any] ?? result["rateLimits"] as? [String: Any] ?? [:]
         var windows: [AIAgentUsage.Window] = []
         for key in ["primary", "secondary"] {
             guard let window = limits[key] as? [String: Any],
-                  let used = (window["usedPercent"] as? NSNumber)?.doubleValue else { continue }
+                  let used = (window["usedPercent"] as? NSNumber)?.doubleValue, used.isFinite else { continue }
             let minutes = (window["windowDurationMins"] as? NSNumber)?.intValue
             let resets = parseResetDate(window["resetsAt"])
-            windows.append(.init(label: windowLabel(minutes), usedPercent: used, resetsAt: resets))
+            // A window whose reset has passed reports the previous period.
+            if let resets, resets <= Date() { continue }
+            windows.append(.init(label: windowLabel(minutes), usedPercent: min(100, max(0, used)), resetsAt: resets, minutes: minutes))
         }
+        // Windows are told apart by length, not slot: shortest first.
+        windows.sort { ($0.minutes ?? .max) < ($1.minutes ?? .max) }
 
         var notes: [String] = []
+        // Business plans can report a spend-control allowance instead of
+        // windows: the share left of the member's own limit.
+        if windows.isEmpty, let individual = limits["individualLimit"] as? [String: Any],
+           (individual["limit"] as? String)?.lowercased() != "unlimited",
+           let remaining = (individual["remainingPercent"] as? NSNumber)?.doubleValue {
+            windows.append(.init(label: "Spend limit", usedPercent: min(100, max(0, 100 - remaining)),
+                                 resetsAt: parseResetDate(individual["resetsAt"])))
+        }
         if let credits = limits["credits"] as? [String: Any] {
             if credits["unlimited"] as? Bool == true {
                 notes.append("Unlimited credits")
@@ -130,15 +154,37 @@ enum CodexAppServerClient {
             || limits["spendControlReached"] as? Bool == true
             || result["ordinaryUsageAllowed"] as? Bool == false
 
-        let lifetime = ((usage?["summary"] as? [String: Any])?["lifetimeTokens"] as? NSNumber)?.intValue
+        let summary = usage?["summary"] as? [String: Any]
+        let lifetime = (summary?["lifetimeTokens"] as? NSNumber)?.intValue
+        let days = (usage?["dailyUsageBuckets"] as? [[String: Any]] ?? []).compactMap { bucket -> AIAgentUsage.AccountDay? in
+            guard let day = bucket["startDate"] as? String, let tokens = (bucket["tokens"] as? NSNumber)?.intValue else { return nil }
+            return AIAgentUsage.AccountDay(day: String(day.prefix(10)), tokens: max(0, tokens))
+        }.sorted { $0.day < $1.day }
         return AIAgentUsage(
-            plan: (limits["planType"] as? String).map(planName),
+            plan: (limits["planType"] as? String).flatMap(planName),
             windows: windows,
             limitReached: reached,
             notes: notes,
             lifetimeTokens: lifetime,
-            source: "Codex"
+            source: "Codex app-server",
+            freshness: .live,
+            accountDays: Array(days.suffix(14)),
+            peakDailyTokens: (summary?["peakDailyTokens"] as? NSNumber)?.intValue
         )
+    }
+
+    /// Limits Codex wrote into its newest session log, for when the
+    /// app-server can't be asked (offline, or it failed). Windows past their
+    /// reset are dropped: they describe a period that has ended.
+    static func usage(fromLog reading: AgentLogLimits, now: Date = Date()) -> AIAgentUsage? {
+        let windows = reading.windows.compactMap { window -> AIAgentUsage.Window? in
+            if let resets = window.resetsAt, resets <= now { return nil }
+            return .init(label: windowLabel(window.minutes), usedPercent: window.usedPercent,
+                         resetsAt: window.resetsAt, minutes: window.minutes)
+        }
+        guard !windows.isEmpty else { return nil }
+        return AIAgentUsage(plan: reading.plan.flatMap(planName), windows: windows, limitReached: reading.limitReached,
+                            source: "Codex session log", asOf: reading.observedAt, freshness: .sessionLog)
     }
 
     static func windowLabel(_ minutes: Int?) -> String {
@@ -165,17 +211,23 @@ enum CodexAppServerClient {
         return nil
     }
 
-    private static func planName(_ raw: String) -> String {
+    /// `PlanType` from the app-server schema; nil for "unknown".
+    static func planName(_ raw: String) -> String? {
         switch raw.lowercased() {
+        case "", "unknown": nil
         case "go": "Go"
         case "plus": "Plus"
         case "pro": "Pro"
+        case "prolite": "Pro Lite"
+        case "promax": "Pro Max"
         case "team": "Team"
-        case "business": "Business"
-        case "enterprise": "Enterprise"
-        case "edu": "Edu"
+        case "business", "self_serve_business_prolite", "self_serve_business_usage_based": "Business"
+        case "enterprise", "ent26", "enterprise_cbp_automation", "enterprise_cbp_usage_based", "hc_consumption", "law", "finserv":
+            "Enterprise"
+        case "edu", "edu_plus", "edu_pro": "Edu"
+        case "sci", "sci_plus": "Science"
         case "free": "Free"
-        default: raw.capitalized
+        default: raw.replacingOccurrences(of: "_", with: " ").capitalized
         }
     }
 }

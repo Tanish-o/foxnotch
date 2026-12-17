@@ -2,9 +2,13 @@ import SwiftUI
 
 /// Runs the system-event monitors and presents their events in the island.
 ///
-/// - Starts and stops each monitor with its setting (and with FOXNOTCH
-///   itself), so a switched-off kind costs nothing.
-/// - Drops repeats of the same event within a short window.
+/// - Starts and stops the monitors with FOXNOTCH itself; volume and
+///   brightness also with their switches (FOXNOTCH handles those keys only
+///   while it shows them).
+/// - Applies the device settings of Settings › Notifications: muted
+///   devices, disconnect banners, and how soon a device may show again.
+///   Which kinds show, "Only critical alerts" and duplicate suppression are
+///   decided for every banner by the island (`IslandNoticeFilter`).
 /// - Hands events to the island's alert queue with a priority and a key.
 ///   The queue (`IslandController`) shows one at a time, lets a more
 ///   important one interrupt, updates a showing one in place when the same
@@ -19,9 +23,11 @@ final class SystemEventManager {
     /// Checks for the Accessibility permission only while it is needed and
     /// missing (the user may grant it in System Settings at any time).
     private var permissionTimer: Timer?
-    /// Recently shown non-transient events, to drop exact repeats.
-    private var recent: [String: (signature: String, date: Date)] = [:]
-    private static let repeatWindow: TimeInterval = 8
+    /// When each device last showed its connected / disconnected banner.
+    private var lastDeviceBanner: [String: Date] = [:]
+    /// The same device banner within this time is a duplicate, whatever
+    /// the repeat setting.
+    private static let deviceDuplicateWindow: TimeInterval = 8
     /// Hears every event as it happens, before the banner's on/off setting
     /// and de-duplication (FOX Companion, which has its own settings).
     var onEvent: ((SystemEvent) -> Void)?
@@ -43,7 +49,7 @@ final class SystemEventManager {
         sync()
         observeChanges({ [settings] in settings.replaceVolumeIndicator }) { [weak self] _ in self?.sync() }
         observeChanges({ [settings] in settings.replaceBrightnessIndicator }) { [weak self] _ in self?.sync() }
-        observeChanges({ [settings] in settings.disabledSystemEvents }) { [weak self] _ in self?.sync() }
+        observeChanges({ [settings] in [settings.isNoticeEnabled(.volume), settings.isNoticeEnabled(.brightness)] }) { [weak self] _ in self?.sync() }
         observeChanges({ [settings] in settings.isEnabled }) { [weak self] _ in self?.sync() }
         observeChanges({ [weak self] in self?.extraKinds() ?? [] }) { [weak self] _ in self?.sync() }
     }
@@ -91,6 +97,7 @@ final class SystemEventManager {
         permissionTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.syncKeys() }
         }
+        permissionTimer?.tolerance = 0.5
     }
 
     private static func makeMonitor(_ kind: SystemEventKind) -> SystemEventMonitor {
@@ -104,19 +111,15 @@ final class SystemEventManager {
         }
     }
 
-    func post(_ event: SystemEvent) {
+    func post(_ event: SystemEvent, now: Date = Date()) {
         guard settings.isEnabled else { return }
+        // A muted device is quiet everywhere: no banner, no fox greeting.
+        // It is still monitored; unmuting it takes effect at once.
+        if let device = event.device, settings.isDeviceMuted(id: device.id) { return }
+        // Listeners (FOX Companion) hear every event, whatever the banner
+        // switches say: switching a banner off never stops monitoring.
         onEvent?(event)
-        guard settings.isSystemEventEnabled(event.kind), let host else { return }
-
-        if !event.isTransient {
-            let signature = "\(event.title)|\(event.subtitle ?? "")"
-            if let last = recent[event.key], last.signature == signature,
-               Date().timeIntervalSince(last.date) < Self.repeatWindow {
-                return
-            }
-            recent[event.key] = (signature, Date())
-        }
+        guard let host, !isHiddenDeviceBanner(event, now: now) else { return }
 
         host.enqueueAlert(IslandAlert(
             featureID: nil,
@@ -126,7 +129,28 @@ final class SystemEventManager {
             priority: event.priority.rawValue,
             key: "system.\(event.key)",
             isTransient: event.isTransient,
-            updatesOnly: event.isFollowUp
+            updatesOnly: event.isFollowUp,
+            notice: event.notice,
+            isCritical: event.isCritical,
+            // Device banners have their own repeat setting (below), so the
+            // island's unchanged-state check doesn't apply to them.
+            signature: event.device == nil ? "\(event.title)|\(event.subtitle ?? "")" : nil
         ))
+    }
+
+    /// Device banners the user's device settings hide: disconnections (if
+    /// switched off) and a device showing the same banner again sooner than
+    /// "Show the same device again" allows.
+    private func isHiddenDeviceBanner(_ event: SystemEvent, now: Date) -> Bool {
+        guard let device = event.device, let connected = event.deviceConnected else { return false }
+        if !connected, !settings.showDeviceDisconnects { return true }
+        // Only banners the user's switches let through count as shown.
+        let notice = event.notice
+        if !settings.isNoticeEnabled(notice) || settings.onlyCriticalNotices { return true }
+        let key = "\(device.id)|\(connected)"
+        let interval = max(settings.deviceRepeatInterval.rawValue, Self.deviceDuplicateWindow)
+        if let last = lastDeviceBanner[key], now.timeIntervalSince(last) < interval { return true }
+        lastDeviceBanner[key] = now
+        return false
     }
 }

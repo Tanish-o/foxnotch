@@ -52,9 +52,12 @@ final class MusicFeature: IslandFeature {
     private func nowPlayingChanged(_ state: NowPlaying?) {
         if let state, state.isPlaying {
             hideTask?.cancel()
-            showLiveActivity()
+            showLiveActivity(state: state, activityState: .active)
         } else if isLiveShown {
-            // Paused or stopped: linger briefly, then return to idle.
+            if let state {
+                // Paused: reflect real paused state in the Smart Activity Stack while lingering.
+                showLiveActivity(state: state, activityState: .paused)
+            }
             hideTask?.cancel()
             let delay: Duration = state == nil ? .seconds(1) : Self.pausedLinger
             hideTask = Task { @MainActor [weak self] in
@@ -65,16 +68,23 @@ final class MusicFeature: IslandFeature {
         }
     }
 
-    private func showLiveActivity() {
-        guard !isLiveShown else { return }
+    private func showLiveActivity(state: NowPlaying?, activityState: ActivityState) {
         isLiveShown = true
+        let subtitle: String? = state.map { track in
+            let artist = track.displayArtist
+            return artist.isEmpty ? track.title : "\(track.title) — \(artist)"
+        }
         host?.setLiveActivity(
             LiveActivity(
-                priority: 100,
+                priority: ActivityPriority.music,
                 leadingWidth: 44,
                 trailingWidth: 44,
                 leading: AnyView(MusicCompactLeading(media: media)),
-                trailing: AnyView(MusicCompactTrailing(media: media))
+                trailing: AnyView(MusicCompactTrailing(media: media)),
+                indicator: .music,
+                category: .media,
+                state: activityState,
+                subtitle: subtitle
             ),
             for: id
         )

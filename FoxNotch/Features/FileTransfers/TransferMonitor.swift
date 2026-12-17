@@ -263,7 +263,10 @@ final class TransferMonitor {
         sampler = Task { @MainActor [weak self] in
             var last = Date()
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
+                // Every second (2 in Low Power Mode); speed uses the real
+                // elapsed time, so leeway doesn't skew it.
+                let interval = EnergyMonitor.shared.intervalScale
+                try? await Task.sleep(for: .seconds(interval), tolerance: .seconds(interval / 5))
                 guard let self, !Task.isCancelled else { return }
                 let now = Date()
                 self.sample(elapsed: now.timeIntervalSince(last))

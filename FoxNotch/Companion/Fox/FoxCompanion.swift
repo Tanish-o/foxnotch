@@ -200,16 +200,19 @@ struct FoxCompanionView: View {
         let ground = island.geometry.topOffset + island.geometry.notchSize.height
         let height = ground + 8
 
+        let energy = EnergyMonitor.shared
+
         Group {
-            if companion.isShown, settings.foxAnimationsPaused {
-                // Paused from its menu: one still frame, no timeline, no
-                // reactions; it resumes from the same pose.
+            if companion.isShown, settings.foxAnimationsPaused || !energy.animationsRunning {
+                // Paused from its menu, or nobody can see it (displays
+                // asleep, screen saver, Mac locked): one still frame, no
+                // timeline; it resumes from the same pose.
                 let pose = companion.brain.body.pose
                 Canvas { gc, size in
                     FoxRenderer.draw(pose, in: &gc, origin: CGPoint(x: size.width / 2 + pose.x, y: ground), scale: Self.scale)
                 }
             } else if companion.isShown {
-                TimelineView(FoxTimelineSchedule(brain: companion.brain)) { context in
+                TimelineView(FoxTimelineSchedule(brain: companion.brain, slowdown: energy.isSaving ? 2 : 1)) { context in
                     let world = companion.world(island: island)
                     let pose = companion.brain.step(now: context.date, world: world)
                     let bubble = companion.brain.bubble

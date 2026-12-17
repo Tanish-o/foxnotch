@@ -87,6 +87,23 @@ struct LiveActivity {
     /// selector and any real activity replaces it.
     var isAmbient = false
 
+    /// Which "Around the notch" switch in Settings › Notifications hides
+    /// it. Nil: always shown (e.g. Home's items, chosen by the user).
+    var indicator: IslandIndicator? = nil
+
+    // MARK: Smart Activity Stack metadata (optional; defaults keep existing features working)
+
+    /// Priority tier category. When nil, `IslandController` infers it from `FeatureID` / `indicator`.
+    var category: ActivityCategory? = nil
+    /// Lifecycle state (`.active`, `.paused`, `.completed`, `.alert`).
+    var state: ActivityState = .active
+    /// Concise real status line shown in the Smart Activity Stack overview card.
+    var subtitle: String? = nil
+    /// Whether the user can dismiss this activity from the stack without disabling the feature.
+    var isDismissible: Bool = true
+    /// Optional expiration time (e.g. for completed activities). Nil means persistent until cleared.
+    var expiresAt: Date? = nil
+
     /// Width of each wing. The island is centred on the notch, so both
     /// sides are always laid out at the wider of the two widths.
     var wingWidth: CGFloat { max(leadingWidth, trailingWidth) }
@@ -116,4 +133,13 @@ struct IslandAlert: Identifiable {
     /// shows or queues on its own. For late follow-up values, so a delayed
     /// reading can't bring back an alert something newer replaced.
     var updatesOnly = false
+    /// Which Settings › Notifications switch controls it. Nil: not
+    /// user-switchable (debug snapshots).
+    var notice: IslandNotice? = nil
+    /// Shown even when its kind is switched off or "Only critical alerts"
+    /// is on (critically low battery, a failed AI task).
+    var isCritical = false
+    /// The banner's text, to recognise a duplicate or an unchanged state
+    /// (same key and signature as last time). Nil skips that check.
+    var signature: String? = nil
 }

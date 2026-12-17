@@ -138,11 +138,28 @@ struct AIProviderCardView: View {
         "Adds FOXNOTCH as Claude Code's status line (~/.claude/settings.json). Disconnect any time."
     }
 
-    @ViewBuilder
+    /// Today's tokens from local history, when there are any this week.
+    private var shownHistory: AgentUsageSummary? {
+        guard let history = card.history, history.week.tokens.total > 0 else { return nil }
+        return history
+    }
+
+    /// Plan limits first; then, kept apart, today's tokens from this Mac's
+    /// agent logs.
     private var usageSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            limitsSection
+            if let history = shownHistory {
+                AIUsageTokenLine(history: history, accent: accent)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var limitsSection: some View {
         if let usage = card.usage.usage, !usage.windows.isEmpty {
             VStack(alignment: .leading, spacing: 9) {
-                ForEach(usage.windows.prefix(3), id: \.label) { window in
+                ForEach(usage.windows.prefix(shownHistory == nil ? 3 : 2), id: \.label) { window in
                     AIUsageWindowRow(window: window, accent: accent, dimmed: isOutdated)
                 }
             }
@@ -180,7 +197,7 @@ struct AIProviderCardView: View {
                 Text(usageMessage)
                     .font(.system(size: 9.5))
                     .foregroundStyle(Theme.tertiaryText)
-                    .lineLimit(3)
+                    .lineLimit(shownHistory == nil ? 3 : 2)
                     .fixedSize(horizontal: false, vertical: true)
                 if case .needsConnection = card.usage {
                     Button("Connect") { service.connect(card.id) }
@@ -217,23 +234,37 @@ struct AIProviderCardView: View {
 
     private var details: some View {
         VStack(alignment: .leading, spacing: 4) {
-            ForEach(card.components) { component in
-                detailLine(component.name, componentState(component))
-            }
-            detailLine("Sign-in", authText)
-            if let usage = card.usage.usage {
-                if let tokens = usage.lifetimeTokens {
-                    detailLine("All-time", AIUsageFormat.tokens(tokens))
+            if let history = card.history {
+                AIUsageHistoryDetails(history: history, accent: accent)
+            } else {
+                if let usage = card.usage.usage, !usage.accountDays.isEmpty {
+                    AIUsageAccountDays(usage: usage, accent: accent)
                 }
-                ForEach(usage.notes, id: \.self) { note in
-                    Text(note).font(.system(size: 9.5)).foregroundStyle(Theme.secondaryText).lineLimit(1)
+                ForEach(card.components) { component in
+                    detailLine(component.name, componentState(component))
                 }
-                detailLine("Source", usage.source)
+                detailLine("Sign-in", authText)
+                if let usage = card.usage.usage {
+                    if let tokens = usage.lifetimeTokens {
+                        detailLine("All-time", AIUsageFormat.tokens(tokens))
+                    }
+                    ForEach(usage.notes, id: \.self) { note in
+                        Text(note).font(.system(size: 9.5)).foregroundStyle(Theme.secondaryText).lineLimit(1)
+                    }
+                    detailLine("Source", usage.source)
+                }
+                if AgentUsageSource.forProvider(card.id) != nil, !service.localHistoryEnabled {
+                    Text("Token history: Settings › AI Agents")
+                        .font(.system(size: 9))
+                        .foregroundStyle(Theme.tertiaryText)
+                }
             }
             HStack(spacing: 6) {
                 Button("Check again") {
+                    ClaudeLiveLimits.shared.retrySoon()
                     service.discover()
                     service.refresh()
+                    service.refreshHistory(force: true)
                 }
                 .buttonStyle(AIAccentButtonStyle(accent: accent))
                 if isConnectedBridge {
@@ -287,6 +318,15 @@ struct AIProviderCardView: View {
         return Date().timeIntervalSince(usage.asOf) > AIAgentUsageService.usageOutdatedAfter
     }
 
+    private static func freshnessHelp(_ freshness: AIAgentUsage.Freshness) -> String {
+        switch freshness {
+        case .live: "asked just now"
+        case .cached: "saved by Claude Code's status line; true at the time shown"
+        case .sessionLog: "the newest reading the agent wrote in its session log; true at the time shown"
+        case .local: "local counts, no plan limits"
+        }
+    }
+
     private var footer: some View {
         HStack(spacing: 5) {
             if let usage = card.usage.usage {
@@ -295,7 +335,8 @@ struct AIProviderCardView: View {
                         .foregroundStyle(ActivityTone.warning.color)
                     Text("Outdated · \(AIAgentFormat.updated(usage.asOf))")
                 } else {
-                    Text("Updated \(AIAgentFormat.updated(usage.asOf))")
+                    Text("\(usage.freshness.label) · \(AIAgentFormat.updated(usage.asOf))")
+                        .help("\(usage.source): \(Self.freshnessHelp(usage.freshness))")
                 }
             } else if let checked = card.lastChecked {
                 Text("\(card.executableWorks == false ? "Doesn't start" : "Updated") \(AIAgentFormat.updated(checked))")
@@ -459,7 +500,9 @@ struct AIAgentCompactTrailing: View {
     var body: some View {
         let card = service.card(selectedID())
         let usage = card?.usage.usage
+        let todayTokens = card?.history.map(\.today.tokens.total).flatMap { $0 > 0 ? $0 : nil }
         let text = usage?.mainWindow.map { "\(Int($0.remainingPercent.rounded()))%" }
+            ?? todayTokens.map(AIUsageHistoryFormat.tokens)
             ?? usage?.lifetimeTokens.map { $0.formatted(.number.notation(.compactName)) }
             ?? "—"
         Text(text)
@@ -468,7 +511,9 @@ struct AIAgentCompactTrailing: View {
             .contentTransition(.numericText())
             .frame(maxWidth: .infinity, alignment: .trailing)
             .padding(.trailing, 10)
-            .help(usage?.mainWindow != nil ? "Left in the current \(usage?.mainWindow?.label.lowercased() ?? "") window" : (card?.name ?? "AI usage"))
+            .help(usage?.mainWindow != nil
+                ? "Left in the current \(usage?.mainWindow?.label.lowercased() ?? "") window"
+                : todayTokens != nil ? "\(card?.name ?? "AI") tokens today on this Mac" : (card?.name ?? "AI usage"))
     }
 }
 

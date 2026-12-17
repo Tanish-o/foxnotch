@@ -136,6 +136,10 @@ final class SystemStatsManager {
         observeChanges({ [settings] in settings.statsRefreshInterval }) { [weak self] _ in
             self?.restartTimerIfRunning()
         }
+        // Low Power Mode: half as many readings.
+        observeChanges({ EnergyMonitor.shared.intervalScale }) { [weak self] _ in
+            self?.restartTimerIfRunning()
+        }
     }
 
     var interval: Double {
@@ -185,7 +189,7 @@ final class SystemStatsManager {
     private func startTimer() {
         timer?.cancel()
         let timer = DispatchSource.makeTimerSource(queue: .main)
-        let interval = interval
+        let interval = interval * EnergyMonitor.shared.intervalScale
         timer.schedule(
             deadline: .now(),
             repeating: .milliseconds(Int(interval * 1000)),

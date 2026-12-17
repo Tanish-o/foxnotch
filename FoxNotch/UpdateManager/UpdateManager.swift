@@ -24,7 +24,6 @@ final class UpdateManager {
     private(set) var state: State = .idle
     private(set) var lastChecked: Date? = UserDefaults.standard.object(forKey: "lastUpdateCheck") as? Date
 
-    @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var settings: AppSettings?
 
     var repository: String? {
@@ -43,11 +42,10 @@ final class UpdateManager {
 
     func startAutomaticChecks(settings: AppSettings) {
         self.settings = settings
-        let timer = Timer(timeInterval: 6 * 3600, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.checkIfDue() }
+        // On the shared background clock (one timer for all slow checks).
+        CoarseClock.shared.schedule("updates.check", every: 6 * 3600) { [weak self] in
+            self?.checkIfDue()
         }
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
         // Give launch a moment before touching the network.
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(30))

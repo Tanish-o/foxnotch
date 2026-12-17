@@ -12,12 +12,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var commands: AppCommandCenter!
     private var menu: FoxNotchMenu!
     private var settingsWindow: SettingsWindowController!
+    private var onboarding: OnboardingWindowController!
     private var systemEvents: SystemEventManager!
     private let activities = ActivityManager()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let previousSessionCrashed = CrashMonitor.sessionStarted()
+        // Decided before anything starts, so no permission prompt appears
+        // on its own ahead of the welcome that explains it.
+        let showsWelcome = OnboardingPolicy.shouldShow(defaults: .standard, settings: settings)
+        Permissions.defersAutomaticPrompts = showsWelcome
         Log.app.info("\(AppIdentity.displayName, privacy: .public) \(UpdateManager.shared.displayVersion, privacy: .public) (\(AppIdentity.channel, privacy: .public)) starting")
+
+        // Low Power Mode and "nobody can see the island" (displays asleep,
+        // screen saver, session switched away): animations, samplers and
+        // background checks follow it. Started first, so features see it.
+        EnergyMonitor.shared.followsLowPowerMode = settings.saveEnergyInLowPowerMode
+        EnergyMonitor.shared.start()
 
         // Features. To add one, register it here; nothing else in the core changes.
         registry = FeatureRegistry(settings: settings)
@@ -75,6 +86,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let context = SettingsContext(settings: settings, registry: registry, updates: .shared, hotKeys: .shared)
         settingsWindow = SettingsWindowController { SettingsView(context: context, paneChanged: $0) }
         AppCommands.openSettings = { [weak self] in self?.settingsWindow.show() }
+        onboarding = OnboardingWindowController(settings: settings, registry: registry) { [weak self] in
+            guard let self, self.settings.isEnabled, !self.controller.isOpen else { return }
+            self.controller.toggle()
+        }
+        AppCommands.openOnboarding = { [weak self] in self?.onboarding.show() }
 
         commands = AppCommandCenter(settings: settings, registry: registry, controller: controller,
                                     openSettings: { [weak self] in self?.settingsWindow.show() })
@@ -100,6 +116,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Dark / Light / System for the island and every window and menu;
         // System follows macOS live, with no restart.
         AppearanceManager.start(settings: settings)
+        observeChanges({ [settings] in settings.saveEnergyInLowPowerMode }) { EnergyMonitor.shared.followsLowPowerMode = $0 }
         observeChanges({ [settings] in settings.isEnabled }) { [weak self] _ in self?.applyEnabledState() }
         observeChanges({ [settings] in settings.disabledFeatures }) { [weak self] _ in self?.syncFeatures() }
         observeChanges({ [settings] in settings.enabledOptInFeatures }) { [weak self] _ in self?.syncFeatures() }
@@ -111,12 +128,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         LoginItem.configureOnFirstLaunch()
         UpdateManager.shared.startAutomaticChecks(settings: settings)
 
-        if !UserDefaults.standard.bool(forKey: "hasLaunchedBefore") {
-            UserDefaults.standard.set(true, forKey: "hasLaunchedBefore")
-            // First run: show Settings on Privacy & Permissions, so the
-            // user sees what FOXNOTCH can ask for (all optional).
-            UserDefaults.standard.set(SettingsPane.permissions.rawValue, forKey: "settingsSelectedPane")
-            settingsWindow.show()
+        // First run: the welcome (logo, what the island does, permissions,
+        // a few choices). Existing users, who launched an earlier version,
+        // never see it unasked; Settings › General opens it.
+        if showsWelcome {
+            onboarding.show()
+        } else {
+            UserDefaults.standard.set(true, forKey: OnboardingPolicy.hasLaunchedBeforeKey)
         }
         if previousSessionCrashed {
             CrashMonitor.offerReport()
@@ -163,9 +181,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func perform(_ action: ShortcutAction) {
         guard settings.isEnabled else { return }
         if action == .toggleIsland {
-            controller.toggle()
+            controller.toggleFromKeyboard()
         } else if let feature = action.featureID, registry.isActive(feature) {
-            controller.toggle(feature: feature)
+            controller.toggleFromKeyboard(feature: feature)
         }
     }
 }

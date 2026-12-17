@@ -56,6 +56,10 @@ struct ActivityHighlight: Equatable {
     var trailing: String?
     var tone: ActivityTone = .normal
     var duration: TimeInterval = 4
+    /// The Settings › Notifications switch that controls it.
+    var notice: IslandNotice
+    /// Shown even when its switch is off (a failed AI task).
+    var isCritical = false
 }
 
 /// Coordinates the activity modules (AI usage, live sports, file transfers)
@@ -77,8 +81,30 @@ final class ActivityManager {
 
     /// Shows or replaces a module's compact live activity. Its views should
     /// observe the module's model, so this is called only when the activity
-    /// appears or disappears, not on every value change.
+    /// appears, changes state, or disappears.
     func setLive(_ activity: LiveActivity?, for feature: FeatureID) {
+        host?.setLiveActivity(activity, for: feature)
+    }
+
+    /// Shows or updates a live activity with explicit Smart Activity Stack metadata.
+    func setLive(
+        _ activity: LiveActivity?,
+        for feature: FeatureID,
+        category: ActivityCategory?,
+        state: ActivityState = .active,
+        subtitle: String? = nil,
+        isDismissible: Bool = true,
+        expiresAt: Date? = nil
+    ) {
+        guard var activity else {
+            host?.setLiveActivity(nil, for: feature)
+            return
+        }
+        activity.category = category ?? activity.category
+        activity.state = state
+        activity.subtitle = subtitle ?? activity.subtitle
+        activity.isDismissible = isDismissible
+        activity.expiresAt = expiresAt ?? activity.expiresAt
         host?.setLiveActivity(activity, for: feature)
     }
 
@@ -90,7 +116,10 @@ final class ActivityManager {
             contentHeight: ActivityHighlightView.contentHeight,
             content: AnyView(ActivityHighlightView(highlight: highlight)),
             priority: highlight.priority,
-            key: "activity.\(highlight.key)"
+            key: "activity.\(highlight.key)",
+            notice: highlight.notice,
+            isCritical: highlight.isCritical,
+            signature: [highlight.title, highlight.subtitle ?? "", highlight.trailing ?? ""].joined(separator: "|")
         ))
     }
 }

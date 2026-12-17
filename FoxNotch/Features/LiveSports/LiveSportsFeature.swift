@@ -68,14 +68,17 @@ final class LiveSportsFeature: IslandFeature {
             leadingWidth: 72,
             trailingWidth: 72,
             leading: AnyView(SportsCompactLeading(service: service)),
-            trailing: AnyView(SportsCompactTrailing(service: service))
+            trailing: AnyView(SportsCompactTrailing(service: service)),
+            indicator: .sports
         ) : nil, for: id)
     }
 
     // MARK: Highlights
 
     private func matchChanged(from old: SportsMatch, to new: SportsMatch) {
-        guard settings.sportsHighlights, let highlight = Self.highlight(from: old, to: new) else { return }
+        // Settings › Notifications › Live sports highlights decides whether
+        // it shows (`sportsHighlights`).
+        guard let highlight = Self.highlight(from: old, to: new) else { return }
         activities.flash(highlight)
     }
 
@@ -85,7 +88,8 @@ final class LiveSportsFeature: IslandFeature {
         func make(_ symbol: String, _ title: String, _ subtitle: String?, tone: ActivityTone = .normal, duration: TimeInterval = 5) -> ActivityHighlight {
             ActivityHighlight(
                 feature: .liveSports, key: "sports.\(new.id)", priority: ActivityPriority.sportsHighlight,
-                symbol: symbol, title: title, subtitle: subtitle, trailing: scoreLine, tone: tone, duration: duration
+                symbol: symbol, title: title, subtitle: subtitle, trailing: scoreLine, tone: tone, duration: duration,
+                notice: .sports
             )
         }
 

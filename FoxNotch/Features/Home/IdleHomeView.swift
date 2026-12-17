@@ -220,7 +220,10 @@ private struct AmbientLight: View {
     let intensity: Double
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1.0 / 6)) { timeline in
+        // A slow drift: 6 redraws a second, 3 in Low Power Mode, none while
+        // nobody can see it.
+        let energy = EnergyMonitor.shared
+        TimelineView(AmbientSchedule(interval: energy.isSaving ? 1.0 / 3 : 1.0 / 6, paused: !energy.animationsRunning)) { timeline in
             Canvas { context, size in
                 let t = timeline.date.timeIntervalSinceReferenceDate
                 for (index, speed) in [0.07, 0.05].enumerated() {
@@ -235,6 +238,23 @@ private struct AmbientLight: View {
                     )
                 }
             }
+        }
+    }
+}
+
+/// `.periodic`, or a single entry (a still frame) while paused.
+private struct AmbientSchedule: TimelineSchedule {
+    let interval: TimeInterval
+    let paused: Bool
+
+    func entries(from startDate: Date, mode: TimelineScheduleMode) -> AnyIterator<Date> {
+        var next: Date? = startDate
+        let step = mode == .lowFrequency ? 1 : interval
+        let paused = paused
+        return AnyIterator {
+            guard let date = next else { return nil }
+            next = paused ? nil : date.addingTimeInterval(step)
+            return date
         }
     }
 }

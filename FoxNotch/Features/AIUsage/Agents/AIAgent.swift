@@ -39,6 +39,8 @@ struct AIAgentUsage: Equatable, Sendable {
         var label: String
         var usedPercent: Double
         var resetsAt: Date?
+        /// The window's length, when the agent says (300 = 5 hours).
+        var minutes: Int? = nil
 
         var remainingPercent: Double { min(max(100 - usedPercent, 0), 100) }
     }
@@ -55,6 +57,38 @@ struct AIAgentUsage: Equatable, Sendable {
     /// When the numbers were true: the fetch time for a live query, or when
     /// the agent last wrote them (Claude Code).
     var asOf = Date()
+    /// How the numbers were obtained, shown next to their time.
+    var freshness = Freshness.live
+    /// Account-wide tokens per day, as the provider reports them (Codex
+    /// `account/usage/read`: every device, not only this Mac). Oldest first.
+    var accountDays: [AccountDay] = []
+    var peakDailyTokens: Int?
+
+    enum Freshness: Equatable, Sendable {
+        /// Asked the agent just now.
+        case live
+        /// Saved earlier by the agent (Claude Code's status line).
+        case cached
+        /// The newest reading the agent wrote into its session log.
+        case sessionLog
+        /// Local counts only (no limits).
+        case local
+
+        var label: String {
+            switch self {
+            case .live: "Live"
+            case .cached: "Cached"
+            case .sessionLog: "From session log"
+            case .local: "Local"
+            }
+        }
+    }
+
+    struct AccountDay: Equatable, Sendable {
+        /// "2026-12-17" as the provider wrote it.
+        var day: String
+        var tokens: Int
+    }
 
     /// Warning at 90 % used, reached when the agent says so or a window is
     /// full. No window, no warning: limits are never guessed.
@@ -125,6 +159,9 @@ struct AIProviderCard: Identifiable, Equatable {
     var account: AIAgentAccount?
     var usage: AIAgentUsageState
     var lastChecked: Date?
+    /// Token usage from the agent's own local logs (when the user turned
+    /// on local history), separate from plan limits.
+    var history: AgentUsageSummary?
 
     var isRunning: Bool { components.contains { $0.running == true } }
     /// A CLI exists and ran. nil when there is no CLI or it wasn't checked.
@@ -197,6 +234,8 @@ extension AIAgentIntegration {
 enum AIAgentError: LocalizedError {
     case unsupported
     case timedOut
+    /// The agent says no account is signed in.
+    case signedOut
     case waiting(String)
     case failed(String)
 
@@ -204,6 +243,7 @@ enum AIAgentError: LocalizedError {
         switch self {
         case .unsupported: "Usage not supported"
         case .timedOut: "The agent didn't answer in time"
+        case .signedOut: "Sign in to see usage"
         case .waiting(let message), .failed(let message): message
         }
     }
@@ -246,7 +286,7 @@ enum AIAgentRegistry {
         ]),
         Provider(id: "cursor", name: "Cursor", symbolName: "cursorarrow.rays", parts: [
             OtherCLIIntegration(id: "cursor-agent", providerID: "cursor", name: "Cursor CLI", executable: "cursor-agent",
-                                reason: "Cursor has no command that reports plan usage."),
+                                reason: "Cursor has no public usage interface and keeps no token counts on this Mac."),
             DesktopAppIntegration(id: "app.cursor", providerID: "cursor", bundleIDs: ["com.todesktop.230313mzl4w4u92"],
                                   name: "Cursor app", reason: "Cursor doesn't expose plan usage to other apps."),
         ]),
@@ -268,7 +308,7 @@ enum AIAgentRegistry {
         ]),
         Provider(id: "opencode", name: "OpenCode", symbolName: "terminal", parts: [
             OtherCLIIntegration(id: "opencode", providerID: "opencode", name: "OpenCode", executable: "opencode",
-                                reason: "Uses your providers' keys; it has no account limits of its own."),
+                                reason: "No account limits of its own (it uses your providers'); token history from its database."),
         ]),
         Provider(id: "aider", name: "Aider", symbolName: "terminal", parts: [
             OtherCLIIntegration(id: "aider", providerID: "aider", name: "Aider", executable: "aider",

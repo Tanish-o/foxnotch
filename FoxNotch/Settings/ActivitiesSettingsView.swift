@@ -9,6 +9,7 @@ struct ActivitiesSettingsView: View {
 
     var body: some View {
         Form {
+            ActivityStackSettingsSection(settings: settings)
             aiSection
             AgentTasksSection(settings: settings)
             sportsSection
@@ -25,6 +26,18 @@ struct ActivitiesSettingsView: View {
             featureToggle(.aiUsage, "Show AI usage")
             Toggle("Show the selected agent's usage around the notch", isOn: $settings.aiUsageCompact)
             Toggle("Alert when a stated limit is almost or fully used", isOn: $settings.aiUsageAlerts)
+            VStack(alignment: .leading, spacing: 2) {
+                Toggle("Ask Claude Code for live plan limits", isOn: $settings.aiClaudeLiveLimits)
+                Text("Runs your installed Claude Code briefly to ask for its session and weekly limits, as an editor would. Claude Code asks Anthropic with its own sign-in; no prompt is sent, nothing is billed, and FOXNOTCH never sees a credential. At most every 90 seconds while AI Agents is open, every 30 minutes otherwise.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Toggle("Token history from the agents' local logs", isOn: $settings.aiLocalUsageHistory)
+                Text("Counts tokens per day, model and project from the records Claude Code, Codex, Gemini CLI and OpenCode keep on this Mac, and reads Codex's latest limits from its session logs when Codex can't be asked. Those records also hold your conversations: only the usage numbers, model names, times and folder names are read, never the text. The counts stay on this Mac for 60 days; turning this off deletes them. Costs are estimates at the providers' published API prices, not your bill.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             VStack(alignment: .leading, spacing: 4) {
                 Text("Found automatically").fontWeight(.medium)
                 Text("FOXNOTCH looks for these in their usual install locations, with no keys to enter. It never reads tokens or passwords: sign-in comes from each agent's own status command or settings.")
@@ -61,7 +74,7 @@ struct ActivitiesSettingsView: View {
         } header: {
             Text("AI Usage")
         } footer: {
-            Text("Usage comes only from each agent's own supported interface or from official provider APIs with your keys. FOXNOTCH never estimates usage or limits, never reads credentials, and never signs in to chat apps.")
+            Text("Limits come only from each agent's own interface or from official provider APIs with your keys; token history only from the agents' own records on this Mac. FOXNOTCH never guesses limits, never reads credentials, and never signs in to chat apps. Cost figures are labelled estimates.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -69,7 +82,7 @@ struct ActivitiesSettingsView: View {
 
     private static func usageNote(_ support: AIAgentUsageSupport) -> String {
         switch support {
-        case .supported: "usage and limits from the agent itself"
+        case .supported: "plan limits from the agent itself"
         case .needsConnection: "session and weekly limits once connected (below)"
         case .notSupported(let reason): reason
         }
@@ -235,7 +248,7 @@ private struct ClaudeConnectionRow: View {
     var body: some View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Claude Code limits").fontWeight(.medium)
+                Text("Claude Code status line (optional)").fontWeight(.medium)
                 Text(detail)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -263,11 +276,11 @@ private struct ClaudeConnectionRow: View {
     private var detail: String {
         switch state {
         case .available:
-            "Claude Code reports its session and weekly limits only to its status line. Connect adds FOXNOTCH as that status line in ~/.claude/settings.json (a backup is kept). No credentials are read."
+            "A second source of Claude limits, for when live limits are off or unavailable: Claude Code also gives them to its status line. Connect adds FOXNOTCH as that status line in ~/.claude/settings.json (a backup is kept). No credentials are read."
         case .connected:
             "Connected: limits update after each Claude Code reply (Pro, Max and Ultra plans). Disconnect removes the entry."
         case .otherStatusLine:
-            "You already use your own Claude Code status line, so FOXNOTCH won't replace it; Claude limits stay unavailable."
+            "You already use your own Claude Code status line, so FOXNOTCH won't replace it. Live limits (above) don't need it."
         }
     }
 }
@@ -277,10 +290,18 @@ private struct ClaudeConnectionRow: View {
 private struct AgentTasksSection: View {
     @Bindable var settings: AppSettings
     @State private var states: [TaskAgent: AgentHookInstaller.State] = [:]
+    @State private var notificationsDenied = false
 
     var body: some View {
         Section {
-            ForEach(TaskAgent.allCases, id: \.self) { agent in
+            VStack(alignment: .leading, spacing: 2) {
+                Toggle("Follow agents from their session logs", isOn: $settings.aiTaskLogMonitoring)
+                Text("Shows a small working indicator in the notch while Claude Code, Codex, Cursor or OpenCode works, and its result when it finishes, without connecting anything. FOXNOTCH watches the records these agents keep on this Mac and reads only when a task starts, steps and ends, the folder's name, the model and tool names. Nothing is stored or sent.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(TaskAgent.hookable, id: \.self) { agent in
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(agent.name)
@@ -301,11 +322,28 @@ private struct AgentTasksSection: View {
                 }
             }
             Toggle("Show the first line of the task", isOn: $settings.aiTaskSummaries)
-            Toggle("Show a popup when a task finishes", isOn: $settings.aiTaskPopups)
+            Toggle("Show a popup when a task finishes (failed tasks always show)", isOn: $settings.aiTaskPopups)
+            VStack(alignment: .leading, spacing: 2) {
+                Toggle("Also send a macOS notification", isOn: Binding(
+                    get: { settings.aiTaskSystemNotifications },
+                    set: { on in
+                        guard on else { settings.aiTaskSystemNotifications = false; return }
+                        AgentTaskNotifier.requestAuthorization { granted in
+                            settings.aiTaskSystemNotifications = granted
+                            notificationsDenied = !granted
+                        }
+                    }
+                ))
+                Text(notificationsDenied
+                     ? "macOS didn't allow notifications from FOXNOTCH. Allow them in System Settings › Notifications."
+                     : "One notification when an agent finishes, fails or stops, in Notification Centre too. Off by default.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         } header: {
             Text("AI Agent Tasks")
         } footer: {
-            Text("Connect adds a FOXNOTCH command to the agent's own documented hooks (a backup of its settings file is kept; Disconnect removes it). The hook passes only the event, the session and, if allowed, the first line of your prompt. Transcripts, tool output and responses are never read. Without hooks FOXNOTCH can't tell whether an agent is working, so it doesn't guess.")
+            Text("Hooks are the most precise source: they also say when an agent is waiting for you. Connect adds a FOXNOTCH command to the agent's own documented hooks (a backup of its settings file is kept; Disconnect removes it). The hook passes only the event, the session, the folder's name, a tool's name and, if allowed, the first line of your prompt. A task counts as done only when the agent says so: a quiet or closed session is never called finished.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -316,7 +354,8 @@ private struct AgentTasksSection: View {
         switch agent {
         case .claude: "Working, waiting for you, done, failed or stopped. Also works in the Claude app's Code tab."
         case .codex: "Working, done or stopped. Codex asks you to review and trust new hooks once (in Codex)."
-        case .gemini: "Working, waiting for permission and done."
+        case .gemini: "Working, waiting for permission and done. Gemini CLI is followed through its hooks only."
+        case .opencode, .cursor: "Followed from its own records (above)."
         }
     }
 
@@ -326,7 +365,7 @@ private struct AgentTasksSection: View {
     }
 
     private func reload() {
-        for agent in TaskAgent.allCases {
+        for agent in TaskAgent.hookable {
             let installed = AIAgentRegistry.providers.first { $0.id == agent.providerID }?
                 .parts.contains { $0.kind == .commandLine && $0.locate() != nil } ?? false
             states[agent] = AgentHookInstaller.state(agent, installed: installed)

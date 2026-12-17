@@ -196,7 +196,8 @@ enum ClaudeStatusLineBridge {
                 : "Connected. Limits arrive with your next Claude Code reply in Terminal (Claude Code in the Claude desktop app doesn't share them)."
             throw AIAgentError.waiting(reason)
         }
-        return AIAgentUsage(windows: windows, limitReached: false, notes: notes, source: "Claude Code", asOf: asOf)
+        return AIAgentUsage(windows: windows, limitReached: false, notes: notes, source: "Claude Code status line",
+                            asOf: asOf, freshness: .cached)
     }
 
     static func readSessionNotes() -> (notes: [String], asOf: Date?)? {

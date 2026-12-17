@@ -12,9 +12,25 @@ import AppKit
 @MainActor
 enum AppearanceManager {
     static func start(settings: AppSettings) {
+        Theme.increasesContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         apply(settings.appearanceMode)
         observeChanges({ [settings] in settings.appearanceMode }) { apply($0) }
+        // Increase Contrast: Theme's high-contrast values take over. Setting
+        // the appearance again makes every window resolve its colours anew.
+        contrastObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
+        ) { [settings] _ in
+            MainActor.assumeIsolated {
+                let increase = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+                guard increase != Theme.increasesContrast else { return }
+                Theme.increasesContrast = increase
+                NSApp.appearance = settings.appearanceMode == .light ? NSAppearance(named: .darkAqua) : NSAppearance(named: .aqua)
+                apply(settings.appearanceMode)
+            }
+        }
     }
+
+    private static var contrastObserver: NSObjectProtocol?
 
     static func apply(_ mode: AppearanceMode) {
         NSApp.appearance = mode.appearance

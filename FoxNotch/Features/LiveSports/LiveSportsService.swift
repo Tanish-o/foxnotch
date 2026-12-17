@@ -39,7 +39,6 @@ final class LiveSportsService {
 
     @ObservationIgnored private let defaults = UserDefaults.standard
     @ObservationIgnored private var pollTask: Task<Void, Never>?
-    @ObservationIgnored private var clockTask: Task<Void, Never>?
     @ObservationIgnored private var running = false
     @ObservationIgnored private var isPolling = false
 
@@ -80,8 +79,7 @@ final class LiveSportsService {
         running = false
         pollTask?.cancel()
         pollTask = nil
-        clockTask?.cancel()
-        clockTask = nil
+        CoarseClock.shared.cancel(Self.clockKey)
     }
 
     // MARK: Following
@@ -168,7 +166,8 @@ final class LiveSportsService {
     private func nextDelay() -> TimeInterval? {
         let watched = followed.filter { hasKey($0.sport) }
         if watched.contains(where: { $0.phase.isInPlay }) {
-            return max(30, refreshInterval())
+            // Half as often in Low Power Mode (each poll wakes the network).
+            return max(30, refreshInterval()) * EnergyMonitor.shared.intervalScale
         }
         let upcoming = watched.filter { $0.phase == .scheduled }
         guard !upcoming.isEmpty else { return nil }
@@ -184,7 +183,7 @@ final class LiveSportsService {
         pollTask?.cancel()
         guard running else { return }
         pollTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(delay))
+            try? await Task.sleep(for: .seconds(delay), tolerance: .seconds(delay / 10))
             guard let self, !Task.isCancelled else { return }
             await self.pollOnce()
             guard !Task.isCancelled, let next = self.nextDelay() else { return }
@@ -240,16 +239,13 @@ final class LiveSportsService {
         if followed.count != before { save() }
     }
 
+    private static let clockKey = "live-sports.clock"
+
+    /// On the shared background clock (one timer for all slow checks).
     private func startClock() {
-        clockTask?.cancel()
-        clockTask = Task { @MainActor [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(30))
-                guard let self, !Task.isCancelled else { return }
-                if self.followed.contains(where: { $0.phase.isInPlay }) {
-                    self.now = Date()
-                }
-            }
+        CoarseClock.shared.schedule(Self.clockKey, every: 30) { [weak self] in
+            guard let self, self.followed.contains(where: { $0.phase.isInPlay }) else { return }
+            self.now = Date()
         }
     }
 

@@ -332,13 +332,15 @@ enum FoxSelfTest {
         let recorder = Recorder()
         let builder = FoxNotchMenu(commands: recorder)
         let menu = builder.make()
-        let actionable = menu.items.filter { $0.action != nil }
+        // AppKit gives a submenu's parent item an action of its own; it is not a command.
+        let actionable = menu.items.filter { $0.action != nil && !$0.hasSubmenu }
         let commands = actionable.compactMap { ($0.representedObject as? String).flatMap(AppCommand.init(rawValue:)) }
         check(Set(commands) == Set(AppCommand.allCases) && commands.count == AppCommand.allCases.count,
               "the menu offers every app command exactly once")
         check(actionable.allSatisfy { $0.image != nil }, "every menu command has its symbol")
         check(menu.items.first?.image != nil && menu.items.first?.isEnabled == false, "the menu starts with the logo header")
-        let byCommand = Dictionary(uniqueKeysWithValues: actionable.map { ($0.representedObject as! String, $0) })
+        let byCommand = Dictionary(actionable.compactMap { item in (item.representedObject as? String).map { ($0, item) } },
+                                   uniquingKeysWith: { first, _ in first })
         check(byCommand["systemStats"]?.isEnabled == false && byCommand["home"]?.isEnabled == true,
               "features that are off are greyed out")
         check(byCommand["toggleEnabled"]?.state == .on && byCommand["toggleFox"]?.state == .on, "checkmarks show current state")
