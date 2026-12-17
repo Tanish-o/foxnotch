@@ -500,11 +500,18 @@ struct AIAgentCompactTrailing: View {
     var body: some View {
         let card = service.card(selectedID())
         let usage = card?.usage.usage
-        let todayTokens = card?.history.map(\.today.tokens.total).flatMap { $0 > 0 ? $0 : nil }
-        let text = usage?.mainWindow.map { "\(Int($0.remainingPercent.rounded()))%" }
-            ?? todayTokens.map(AIUsageHistoryFormat.tokens)
-            ?? usage?.lifetimeTokens.map { $0.formatted(.number.notation(.compactName)) }
-            ?? "—"
+        let todayTokens: Int? = {
+            guard let total = card?.history?.today.tokens.total, total > 0 else { return nil }
+            return total
+        }()
+        let mainWindowText: String? = usage?.mainWindow.map { window in
+            "\(Int(window.remainingPercent.rounded()))%"
+        }
+        let todayTokensText: String? = todayTokens.map { AIUsageHistoryFormat.tokens($0) }
+        let lifetimeText: String? = usage?.lifetimeTokens.map { tokens in
+            tokens.formatted(.number.notation(.compactName))
+        }
+        let text: String = mainWindowText ?? todayTokensText ?? lifetimeText ?? "—"
         Text(text)
             .font(.system(size: 11, weight: .semibold).monospacedDigit())
             .foregroundStyle(AIAgentCompactTint.color(card))
