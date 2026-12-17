@@ -27,16 +27,42 @@ final class AIAgentUsageService {
     @ObservationIgnored private var lastDiscovery: Date?
     @ObservationIgnored private var lastRefresh: Date?
     @ObservationIgnored private var refreshAgain = false
-    @ObservationIgnored private var timer: Task<Void, Never>?
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     /// `--version` results by resolved executable path.
     @ObservationIgnored private var executableChecks: [String: Bool] = [:]
 
     @ObservationIgnored private var distributedObservers: [NSObjectProtocol] = []
 
+    /// Token history from the agents' own local logs (opt-in, Settings ›
+    /// AI Agents). Set by the feature from the user's setting.
+    var localHistoryEnabled = false {
+        didSet {
+            guard localHistoryEnabled != oldValue else { return }
+            if localHistoryEnabled {
+                refreshHistory(force: true)
+            } else {
+                // Off means forgotten: the saved history is deleted (off the
+                // main thread: a scan may still hold the archive).
+                let store = archive
+                Task.detached(priority: .utility) { store.clear() }
+                summaries = [:]
+                for index in cards.indices where cards[index].history != nil { cards[index].history = nil }
+            }
+        }
+    }
+    private(set) var isReadingHistory = false
+    private(set) var lastHistoryScan: Date?
+    let archive = AgentUsageArchive(
+        directory: AppIdentity.supportDirectory.appending(path: "agent-usage", directoryHint: .isDirectory)
+    )
+    @ObservationIgnored private var summaries: [AgentUsageSource: AgentUsageSummary] = [:]
+    /// Logs are read at most this often (agent hook events ask more often).
+    static let historyMinimumGap: TimeInterval = 60
+
     static let rediscoverAfter: TimeInterval = 10 * 60
     static let staleAfter: TimeInterval = 5 * 60
-    static let backgroundInterval: Duration = .seconds(30 * 60)
+    static let backgroundInterval: TimeInterval = 30 * 60
+    private static let clockKey = "ai-usage.agents"
     /// Usage older than this is shown as outdated.
     static let usageOutdatedAfter: TimeInterval = 60 * 60
 
@@ -45,13 +71,9 @@ final class AIAgentUsageService {
         ClaudeStatusLineBridge.refreshCommandPathIfNeeded()
         discover()
         refresh()
-        timer?.cancel()
-        timer = Task { @MainActor [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: Self.backgroundInterval)
-                guard let self, !Task.isCancelled else { return }
-                self.refresh()
-            }
+        // On the shared background clock (one timer for all slow checks).
+        CoarseClock.shared.schedule(Self.clockKey, every: Self.backgroundInterval) { [weak self] in
+            self?.refresh()
         }
         if observers.isEmpty {
             let center = NSWorkspace.shared.notificationCenter
@@ -80,6 +102,7 @@ final class AIAgentUsageService {
             ) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self else { return }
+                    self.refreshHistory()
                     for id in ["anthropic", "google"] {
                         if let card = self.card(id) {
                             Task { @MainActor [weak self] in await self?.refresh(card) }
@@ -90,9 +113,18 @@ final class AIAgentUsageService {
         }
     }
 
+    #if DEBUG
+    /// Self-tests only: fixed cards, with no discovery or refresh.
+    func debugInject(_ cards: [AIProviderCard]) {
+        self.cards = cards
+        hasDiscovered = true
+        lastDiscovery = .now
+        lastRefresh = .now
+    }
+    #endif
+
     func stop() {
-        timer?.cancel()
-        timer = nil
+        CoarseClock.shared.cancel(Self.clockKey)
         observers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
         observers.removeAll()
         distributedObservers.forEach(DistributedNotificationCenter.default().removeObserver)
@@ -101,6 +133,7 @@ final class AIAgentUsageService {
 
     /// The AI Usage section opened.
     func sectionOpened() {
+        refreshHistory()
         if let lastDiscovery, Date().timeIntervalSince(lastDiscovery) < Self.rediscoverAfter {
             updateRunning()
         } else {
@@ -157,6 +190,9 @@ final class AIAgentUsageService {
                 usage: Self.initialUsage(provider.parts.filter { part in components.contains { $0.id == part.id } })
             )
             card.components = components
+            if card.history == nil, localHistoryEnabled, let source = AgentUsageSource.forProvider(provider.id) {
+                card.history = summaries[source]
+            }
             found.append(card)
         }
         if found != cards { cards = found }
@@ -198,6 +234,7 @@ final class AIAgentUsageService {
         }
         isRefreshing = true
         lastRefresh = Date()
+        refreshHistory()
         let snapshot = cards
         Task { @MainActor [weak self] in
             await withTaskGroup(of: Void.self) { group in
@@ -280,8 +317,17 @@ final class AIAgentUsageService {
         // Local sources (Claude Code's status line) work offline; network
         // queries (Codex) wait for a connection.
         if part.id == "codex", !Connectivity.shared.isOnline {
-            update(card.id) { $0.usage = .failed(APIError.offline.localizedDescription, last: $0.usage.usage) }
+            if let logged = codexLogUsage(note: "Offline: the newest limits Codex wrote in its session log.") {
+                update(card.id) { $0.usage = .loaded(logged); $0.lastChecked = Date() }
+            } else {
+                update(card.id) { $0.usage = .failed(APIError.offline.localizedDescription, last: $0.usage.usage) }
+            }
             return
+        }
+        if part.id == "claude-code" {
+            // Claude Code asks Anthropic for live limits; offline, it would
+            // only time out.
+            ClaudeLiveLimits.shared.isOnline = Connectivity.shared.isOnline
         }
         do {
             let usage = try await part.fetchUsage(installation)
@@ -291,8 +337,14 @@ final class AIAgentUsageService {
             Log.app.info("AI usage: \(card.id, privacy: .public) reported \(usage.windows.count) window(s)")
         } catch AIAgentError.waiting(let message) {
             update(card.id) { $0.usage = .waiting(message); $0.lastChecked = Date() }
+        } catch AIAgentError.signedOut {
+            update(card.id) { $0.usage = .needsSignIn; $0.lastChecked = Date() }
         } catch {
             let message = (error as? LocalizedError)?.errorDescription ?? "Usage unavailable"
+            if part.id == "codex", let logged = codexLogUsage(note: "Codex didn't answer (\(message)); the newest limits from its session log.") {
+                update(card.id) { $0.usage = .loaded(logged); $0.lastChecked = Date() }
+                return
+            }
             update(card.id) { $0.usage = .failed(message, last: $0.usage.usage); $0.lastChecked = Date() }
             Log.app.info("AI usage: \(card.id, privacy: .public) failed: \(message, privacy: .public)")
         }
@@ -321,6 +373,52 @@ final class AIAgentUsageService {
               previous != nil || usage.level == .limitReached,
               let card = card(id) else { return }
         onLevelChange?(card, usage)
+    }
+
+    // MARK: Local token history
+
+    /// Reads what the agents appended to their logs since the last read
+    /// (off the main thread), then updates each card's history. Throttled;
+    /// `force` skips the throttle (turned on, Check again).
+    func refreshHistory(force: Bool = false) {
+        guard localHistoryEnabled, !isReadingHistory else { return }
+        if !force, let lastHistoryScan, Date().timeIntervalSince(lastHistoryScan) < Self.historyMinimumGap { return }
+        isReadingHistory = true
+        let store = archive
+        Task { @MainActor [weak self] in
+            let summaries: [AgentUsageSource: AgentUsageSummary] = await Task.detached(priority: .utility) {
+                let now = Date()
+                let horizon = now.addingTimeInterval(-Double(AgentUsageArchive.retentionDays) * 86_400)
+                let result = store.scan([.claude, .codex, .gemini], extra: OpenCodeUsageReader.records(since: horizon), now: now)
+                if !result.errors.isEmpty {
+                    Log.app.info("AI usage history: \(result.errors.joined(separator: "; "), privacy: .public)")
+                }
+                var summaries: [AgentUsageSource: AgentUsageSummary] = [:]
+                for source in AgentUsageSource.allCases {
+                    summaries[source] = store.summary(source, now: now)
+                }
+                return summaries
+            }.value
+            guard let self else { return }
+            self.isReadingHistory = false
+            self.lastHistoryScan = Date()
+            guard self.localHistoryEnabled else { return }
+            self.summaries = summaries
+            for index in self.cards.indices {
+                let history = AgentUsageSource.forProvider(self.cards[index].id).flatMap { summaries[$0] }
+                if self.cards[index].history != history { self.cards[index].history = history }
+            }
+        }
+    }
+
+
+    /// Codex's own newest limit reading from its session logs, when local
+    /// history is on (reading them is part of that opt-in).
+    private func codexLogUsage(note: String) -> AIAgentUsage? {
+        guard localHistoryEnabled, let reading = archive.latestLimits(.codex),
+              var usage = CodexAppServerClient.usage(fromLog: reading) else { return nil }
+        usage.notes.append(note)
+        return usage
     }
 
     // MARK: Provider connections

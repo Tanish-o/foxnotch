@@ -58,12 +58,35 @@ final class IslandController: IslandHost {
     /// expanded island. Closed whenever a feature is picked or the island
     /// opens or collapses.
     private(set) var isLauncherOpen = false
+    /// The Smart Activity Stack overview card list is showing over the
+    /// expanded island.
+    private(set) var isStackOverviewOpen = false
     private(set) var liveActivities: [FeatureID: LiveActivity] = [:]
     private(set) var currentAlert: IslandAlert?
-    /// The activity the user picked (activity selector or tab) while
-    /// several were live. It wins over priority for the collapsed island
+    /// The activity the user picked (activity selector, stack card, or tab)
+    /// while several were live. It wins over priority for the collapsed island
     /// until it ends; alerts (system events, highlights) still come first.
     private(set) var preferredActivity: FeatureID?
+    /// Direction of the last view change: +1 next, -1 previous (swipe or
+    /// arrow keys), 0 for any other change (tabs, opening). The incoming
+    /// view slides in from that side.
+    private(set) var navigationDirection = 0
+    /// Live feedback while a horizontal swipe is in progress, -1...1 (the
+    /// content leans that way); 0 when no swipe is going on.
+    var swipeProgress: CGFloat = 0
+    /// The island was opened from the keyboard (its shortcut), so it takes
+    /// keyboard focus for the arrow keys and Escape. Cleared on collapse.
+    private(set) var wantsKeyFocus = false
+    /// The open island shows a one-line "swipe or ← →" hint above its page
+    /// dots: for the first few openings with more than one view, until the
+    /// user has changed view by swiping, the arrow keys or the dots.
+    private(set) var showsNavigationHint = false
+    @ObservationIgnored private var navigationHintTask: Task<Void, Never>?
+    /// Openings that show the hint, at most.
+    static let navigationHintLimit = 3
+    /// Extra island height while the hint shows, so it sits below the view's
+    /// content instead of covering it (it used to hide the Play button).
+    static let navigationHintHeight: CGFloat = 32
     /// The feature that was showing before a header button (e.g. System
     /// Stats) opened its own; clicking that button again goes back to it.
     @ObservationIgnored private var featureBeforeHeaderButton: FeatureID?
@@ -72,9 +95,21 @@ final class IslandController: IslandHost {
     /// priority.
     @ObservationIgnored private var liveActivityOrder: [FeatureID: Int] = [:]
     @ObservationIgnored private var liveActivityCounter = 0
+    /// Last time each activity entered or changed state.
+    @ObservationIgnored private var liveActivityUpdatedAt: [FeatureID: Date] = [:]
+    /// Activities dismissed by the user (cleared when they end or change state).
+    @ObservationIgnored private var dismissedActivities: Set<FeatureID> = []
+    /// Tracks the last displayed live activity for anti-flicker cooldown.
+    @ObservationIgnored private var lastDisplayedActivityID: FeatureID?
+    @ObservationIgnored private var lastAutoSwitchDate: Date?
+    /// Single event-driven expiration timer scheduled only for the earliest `expiresAt`.
+    @ObservationIgnored private var expirationTask: Task<Void, Never>?
     @ObservationIgnored private var alertQueue: [IslandAlert] = []
     @ObservationIgnored private var collapseTask: Task<Void, Never>?
     @ObservationIgnored private var alertTask: Task<Void, Never>?
+    /// The user's notification switches and duplicate suppression, applied
+    /// to every alert.
+    @ObservationIgnored private let notices = IslandNoticeFilter()
 
     private static let maxQueuedAlerts = 5
 
@@ -93,28 +128,130 @@ final class IslandController: IslandHost {
     }
 
     var topLiveActivity: (id: FeatureID, activity: LiveActivity)? {
-        if let preferred = preferredActivity, registry.isActive(preferred), let activity = liveActivities[preferred] {
+        if let preferred = preferredActivity,
+           registry.isActive(preferred),
+           !dismissedActivities.contains(preferred),
+           let activity = liveActivities[preferred],
+           isShownAroundNotch(activity),
+           isCategoryEnabled(for: preferred, activity: activity) {
             return (id: preferred, activity: activity)
         }
         // Real activities always beat ambient ones (home screen wings).
-        return liveActivities
-            .filter { registry.isActive($0.key) }
-            .max {
-                ($0.value.isAmbient ? 0 : 1, $0.value.priority, liveActivityOrder[$0.key] ?? 0)
-                    < ($1.value.isAmbient ? 0 : 1, $1.value.priority, liveActivityOrder[$1.key] ?? 0)
+        let candidates = liveActivities
+            .filter { id, activity in
+                registry.isActive(id)
+                    && !dismissedActivities.contains(id)
+                    && isShownAroundNotch(activity)
+                    && isCategoryEnabled(for: id, activity: activity)
             }
-            .map { (id: $0.key, activity: $0.value) }
+            .map { id, activity -> (id: FeatureID, activity: LiveActivity, stacked: StackedActivity) in
+                (id: id, activity: activity, stacked: makeStackedActivity(id: id, activity: activity))
+            }
+
+        guard let best = candidates.max(by: { lhs, rhs in
+            let lAmbient = lhs.activity.isAmbient ? 0 : 1
+            let rAmbient = rhs.activity.isAmbient ? 0 : 1
+            if lAmbient != rAmbient { return lAmbient < rAmbient }
+            if lhs.stacked.effectivePriority != rhs.stacked.effectivePriority {
+                return lhs.stacked.effectivePriority < rhs.stacked.effectivePriority
+            }
+            return (liveActivityOrder[lhs.id] ?? 0) < (liveActivityOrder[rhs.id] ?? 0)
+        }) else {
+            return nil
+        }
+
+        // Respect auto-switch off and anti-flicker cooldown against the currently displayed activity.
+        if let currentID = lastDisplayedActivityID,
+           currentID != best.id,
+           let current = candidates.first(where: { $0.id == currentID }),
+           !current.activity.isAmbient,
+           !best.activity.isAmbient {
+            let allowSwitch = ActivityStackPolicy.canAutoSwitch(
+                from: current.stacked,
+                to: best.stacked,
+                autoSwitchEnabled: settings.activityAutoSwitch,
+                cooldown: settings.activityAntiFlickerSeconds,
+                lastSwitchDate: lastAutoSwitchDate,
+                now: Date()
+            )
+            if !allowSwitch {
+                return (id: current.id, activity: current.activity)
+            }
+        }
+        return (id: best.id, activity: best.activity)
+    }
+
+    /// Ordered Smart Activity Stack: all active, paused, completed, or alert
+    /// non-ambient activities from enabled features whose category is enabled.
+    var activityStack: [StackedActivity] {
+        liveActivities
+            .filter { id, activity in
+                !activity.isAmbient
+                    && !dismissedActivities.contains(id)
+                    && registry.isActive(id)
+                    && isCategoryEnabled(for: id, activity: activity)
+            }
+            .map { makeStackedActivity(id: $0.key, activity: $0.value) }
+            .sorted { lhs, rhs in
+                if lhs.isPinned != rhs.isPinned { return lhs.isPinned }
+                if lhs.effectivePriority != rhs.effectivePriority {
+                    return lhs.effectivePriority > rhs.effectivePriority
+                }
+                return (liveActivityOrder[lhs.id] ?? 0) > (liveActivityOrder[rhs.id] ?? 0)
+            }
+    }
+
+    /// How many additional live activities are stacked behind the primary one.
+    var stackOverflowCount: Int {
+        max(0, activeActivities.count - 1)
+    }
+
+    /// Whether the user's "Around the notch" switches let an activity
+    /// show in the collapsed island. A hidden one keeps running and stays
+    /// in the activity selector of the open island.
+    private func isShownAroundNotch(_ activity: LiveActivity) -> Bool {
+        activity.indicator.map { settings.isIndicatorEnabled($0) } ?? true
+    }
+
+    private func isCategoryEnabled(for id: FeatureID, activity: LiveActivity) -> Bool {
+        if activity.isAmbient { return true }
+        let category = activity.category ?? ActivityCategory.inferred(for: id, indicator: activity.indicator)
+        return settings.isActivityCategoryEnabled(category)
+    }
+
+    private func makeStackedActivity(id: FeatureID, activity: LiveActivity) -> StackedActivity {
+        let feature = registry.feature(id)
+        let category = activity.category ?? ActivityCategory.inferred(for: id, indicator: activity.indicator)
+        let effective = ActivityStackPolicy.effectivePriority(
+            basePriority: activity.priority,
+            category: category,
+            state: activity.state,
+            categoryOverrides: settings.activityCategoryPriorities
+        )
+        return StackedActivity(
+            id: id,
+            category: category,
+            state: activity.state,
+            title: feature?.title ?? id.rawValue,
+            subtitle: activity.subtitle,
+            symbolName: feature?.symbolName ?? category.symbolName,
+            basePriority: activity.priority,
+            effectivePriority: effective,
+            isAmbient: activity.isAmbient,
+            isDismissible: activity.isDismissible,
+            isPinned: preferredActivity == id,
+            indicator: activity.indicator,
+            updatedAt: liveActivityUpdatedAt[id] ?? Date(),
+            expiresAt: activity.expiresAt
+        )
     }
 
     var visibleFeatures: [any IslandFeature] { registry.enabled }
 
-    /// Features with something going on now (a live activity), in tab
-    /// order: the choices of the activity selector.
+    /// Features with something going on now (a live activity), in Smart
+    /// Activity Stack priority order: the choices of the activity selector.
     var activeActivities: [any IslandFeature] {
-        visibleFeatures.filter {
-            guard let activity = liveActivities[$0.id] else { return false }
-            return !activity.isAmbient && registry.isActive($0.id)
-        }
+        activityStack.compactMap { registry.feature($0.id) }
     }
 
     /// The enabled, running home screen feature, if any.
@@ -161,6 +298,10 @@ final class IslandController: IslandHost {
             if isLauncherOpen {
                 content = max(content, Self.launcherHeight(featureCount: visibleFeatures.count))
             }
+            if isStackOverviewOpen {
+                content = max(content, Self.stackOverviewHeight(count: activityStack.count))
+            }
+            if showsNavigationHint, !isLauncherOpen, !isStackOverviewOpen { content += Self.navigationHintHeight }
             var width = max(notch.width + 2 * 190, 590 * scale)
             if let wanted = selectedFeatureModule?.expandedContentWidth {
                 // Room for the content plus its side padding, within the
@@ -254,6 +395,87 @@ final class IslandController: IslandHost {
         }
     }
 
+    /// The island's shortcut: like `toggle`, and an island it opens takes
+    /// keyboard focus, so the arrow keys and Escape work right away.
+    func toggleFromKeyboard(feature: FeatureID? = nil) {
+        toggle(feature: feature)
+        if isOpen { wantsKeyFocus = true }
+    }
+
+    // MARK: - View navigation (swipe, arrow keys)
+
+    /// The views swipes and the arrow keys move through: every feature
+    /// that is switched on and running, in the island's order (the order
+    /// of the Apps launcher), so positions never jump around.
+    var navigableFeatures: [FeatureID] {
+        visibleFeatures.map(\.id).filter { registry.isActive($0) }
+    }
+
+    /// Position of the view showing now among `navigableFeatures`.
+    var navigationIndex: Int? {
+        selectedFeature.flatMap { navigableFeatures.firstIndex(of: $0) }
+    }
+
+    /// Moves to the next (+1) or previous (-1) view while the island is
+    /// open. Stops at the first and last view; with one view it does
+    /// nothing; with nothing showing it goes to Home. Returns whether the
+    /// view changed.
+    @discardableResult
+    func navigate(by step: Int) -> Bool {
+        guard isOpen, step != 0 else { return false }
+        let views = navigableFeatures
+        guard let index = navigationIndex else {
+            guard let target = homeFeature ?? views.first else { return false }
+            withAnimation(navigationAnimation) { select(target) }
+            return true
+        }
+        let next = index + (step > 0 ? 1 : -1)
+        guard views.indices.contains(next) else { return false }
+        withAnimation(navigationAnimation) {
+            select(views[next], direction: step > 0 ? 1 : -1)
+        }
+        navigationLearned()
+        return true
+    }
+
+    /// The user has changed view by swiping, the arrow keys or the page
+    /// dots: the hint has done its job and never shows again.
+    func navigationLearned() {
+        if !settings.navigationHintLearned { settings.navigationHintLearned = true }
+        hideNavigationHint()
+    }
+
+    private func showNavigationHintIfNeeded() {
+        guard !settings.navigationHintLearned,
+              settings.navigationHintsShown < Self.navigationHintLimit,
+              navigableFeatures.count > 1 else { return }
+        settings.navigationHintsShown += 1
+        showsNavigationHint = true
+        navigationHintTask?.cancel()
+        navigationHintTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            guard let self, !Task.isCancelled else { return }
+            withAnimation(self.prefersReducedMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.5)) {
+                self.showsNavigationHint = false
+            }
+        }
+    }
+
+    private func hideNavigationHint() {
+        navigationHintTask?.cancel()
+        showsNavigationHint = false
+    }
+
+    /// Whether motion should be kept to a minimum (macOS Reduce Motion or
+    /// FOXNOTCH's "Reduced motion" animation style).
+    var prefersReducedMotion: Bool {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || settings.animationStyle == .reduced
+    }
+
+    private var navigationAnimation: Animation {
+        prefersReducedMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.32)
+    }
+
     // MARK: - Apps launcher
 
     /// Features per row in the launcher grid.
@@ -267,17 +489,87 @@ final class IslandController: IslandHost {
 
     func toggleLauncher() {
         guard isOpen else { return }
+        closeStackOverview()
         isLauncherOpen.toggle()
     }
 
     /// Opens the island on the Apps launcher (e.g. from FOXNOTCH's menu).
     func openLauncher() {
         if !isOpen { expand(on: nil) }
+        closeStackOverview()
         isLauncherOpen = true
     }
 
     func closeLauncher() {
         if isLauncherOpen { isLauncherOpen = false }
+    }
+
+    // MARK: - Smart Activity Stack
+
+    /// Height needed for the expanded Smart Activity Stack card list.
+    static func stackOverviewHeight(count: Int) -> CGFloat {
+        guard count > 0 else { return 120 }
+        let rows = min(count, 4)
+        return CGFloat(rows) * 52 + CGFloat(max(0, rows - 1)) * 8 + 44
+    }
+
+    func toggleStackOverview() {
+        guard isOpen else { return }
+        closeLauncher()
+        isStackOverviewOpen.toggle()
+    }
+
+    func openStackOverview() {
+        if !isOpen { expand(on: nil) }
+        closeLauncher()
+        isStackOverviewOpen = true
+    }
+
+    func closeStackOverview() {
+        if isStackOverviewOpen { isStackOverviewOpen = false }
+    }
+
+    /// Cycles directly through active stacked activities (smart order).
+    /// Returns whether the selected/displayed activity changed.
+    @discardableResult
+    func cycleActivity(by step: Int) -> Bool {
+        let stack = activityStack
+        guard stack.count >= 2, step != 0 else { return false }
+        let currentID = selectedFeature ?? topLiveActivity?.id
+        let index = currentID.flatMap { id in stack.firstIndex(where: { $0.id == id }) } ?? 0
+        let count = stack.count
+        let nextIndex = ((index + (step > 0 ? 1 : -1)) % count + count) % count
+        let nextID = stack[nextIndex].id
+        closeStackOverview()
+        if isOpen {
+            withAnimation(navigationAnimation) {
+                select(nextID, direction: step > 0 ? 1 : -1)
+            }
+        } else {
+            preferredActivity = nextID
+            lastDisplayedActivityID = nextID
+            lastAutoSwitchDate = Date()
+        }
+        return true
+    }
+
+    /// Dismisses a dismissible activity from the Smart Activity Stack without
+    /// disabling the underlying feature. Re-appears automatically if the
+    /// feature posts a new state or restarts its activity.
+    func dismissActivity(_ feature: FeatureID) {
+        guard let activity = liveActivities[feature], activity.isDismissible else { return }
+        dismissedActivities.insert(feature)
+        if preferredActivity == feature { preferredActivity = nil }
+        if lastDisplayedActivityID == feature { lastDisplayedActivityID = nil }
+        if isOpen, selectedFeature == feature, let next = mainScreenFeature(), next != feature {
+            navigationDirection = 0
+            selectedFeature = next
+            registry.feature(next)?.didBecomeVisible()
+        }
+        if isStackOverviewOpen, activityStack.isEmpty {
+            closeStackOverview()
+        }
+        updateDisplayedActivityTracking()
     }
 
     /// A feature's own header button: opens it, or, if it is already
@@ -287,6 +579,7 @@ final class IslandController: IslandHost {
         guard isOpen else { return }
         if selectedFeature == feature {
             closeLauncher()
+            closeStackOverview()
             if let previous = featureBeforeHeaderButton, previous != feature, registry.isActive(previous) {
                 featureBeforeHeaderButton = nil
                 select(previous)
@@ -300,12 +593,18 @@ final class IslandController: IslandHost {
         }
     }
 
-    func select(_ feature: FeatureID) {
+    func select(_ feature: FeatureID, direction: Int = 0) {
         closeLauncher()
+        closeStackOverview()
         guard registry.isActive(feature) else { return }
+        navigationDirection = direction
         // Picking a live activity makes it the one shown when collapsed.
         // (Ambient wings never outrank a real activity.)
-        if let activity = liveActivities[feature], !activity.isAmbient { preferredActivity = feature }
+        if let activity = liveActivities[feature], !activity.isAmbient {
+            preferredActivity = feature
+            lastDisplayedActivityID = feature
+            lastAutoSwitchDate = Date()
+        }
         selectedFeature = feature
         registry.feature(feature)?.didBecomeVisible()
     }
@@ -313,7 +612,11 @@ final class IslandController: IslandHost {
     func collapse() {
         collapseTask?.cancel()
         isOpen = false
+        wantsKeyFocus = false
+        swipeProgress = 0
+        hideNavigationHint()
         closeLauncher()
+        closeStackOverview()
         // Alerts that arrived while the island was open: show them once the
         // island has settled back.
         if currentAlert == nil, !alertQueue.isEmpty {
@@ -340,20 +643,47 @@ final class IslandController: IslandHost {
         alertQueue.removeAll { $0.isTransient }
 
         selectedFeature = target
+        navigationDirection = 0
         closeLauncher()
+        closeStackOverview()
+        let wasOpen = isOpen
         isOpen = true
         if let target { registry.feature(target)?.didBecomeVisible() }
+        if !wasOpen { showNavigationHintIfNeeded() }
     }
 
-    private func defaultFeature() -> FeatureID? {
+    /// The view the island opens on: the feature of the alert being
+    /// clicked, else the user's Default Home View (Settings ›
+    /// Personalisation), falling back to Home when that feature is
+    /// switched off or not running.
+    func defaultFeature() -> FeatureID? {
         let active = visibleFeatures.map(\.id).filter { registry.isActive($0) }
         if let feature = currentAlert?.featureID, active.contains(feature) { return feature }
+        if let chosen = chosenStartFeature(active: active) { return chosen }
         if let live = topLiveActivity, !live.activity.isAmbient { return live.id }
         // Nothing going on: the home screen is the idle state.
         if let home = homeFeature { return home }
         if let live = topLiveActivity?.id { return live }
         if let selected = selectedFeature, active.contains(selected) { return selected }
         return active.first
+    }
+
+    /// The feature chosen as Default Home View, if it can show now; Home
+    /// if the chosen one can't; nil for "Active Activity".
+    private func chosenStartFeature(active: [FeatureID]) -> FeatureID? {
+        guard case .feature(let chosen) = settings.startView else { return nil }
+        if active.contains(chosen) { return chosen }
+        return homeFeature
+    }
+
+    /// Where the open island goes when the activity it shows ends: the
+    /// Default Home View (staying put if that is the one showing), else the
+    /// next activity, else Home.
+    private func mainScreenFeature() -> FeatureID? {
+        let active = visibleFeatures.map(\.id).filter { registry.isActive($0) }
+        if let chosen = chosenStartFeature(active: active) { return chosen }
+        if let live = topLiveActivity?.id { return live }
+        return homeFeature
     }
 
     private func scheduleCollapse() {
@@ -369,25 +699,103 @@ final class IslandController: IslandHost {
     // MARK: - IslandHost
 
     func setLiveActivity(_ activity: LiveActivity?, for feature: FeatureID) {
-        if activity == nil {
-            liveActivityOrder[feature] = nil
-        } else if liveActivities[feature] == nil {
-            liveActivityCounter += 1
-            liveActivityOrder[feature] = liveActivityCounter
+        let now = Date()
+        let previous = liveActivities[feature]
+        let endedWasAmbient = previous?.isAmbient ?? true
+
+        if var activity {
+            // Auto-assign expiration for completed activities when the feature didn't supply one.
+            if activity.state == .completed, activity.expiresAt == nil {
+                activity.expiresAt = now.addingTimeInterval(max(1, settings.activityCompletedTTL))
+            }
+            let stateChanged = previous?.state != activity.state || previous?.subtitle != activity.subtitle
+            if previous == nil {
+                liveActivityCounter += 1
+                liveActivityOrder[feature] = liveActivityCounter
+                dismissedActivities.remove(feature)
+            } else if stateChanged {
+                // Re-surface a dismissed activity if its state genuinely changed.
+                dismissedActivities.remove(feature)
+            }
+            liveActivityUpdatedAt[feature] = now
+            liveActivities[feature] = activity
+            scheduleExpirationTask()
+            updateDisplayedActivityTracking(now: now)
+            return
         }
-        liveActivities[feature] = activity
-        guard activity == nil else { return }
+
+        // Activity ended.
+        liveActivityOrder[feature] = nil
+        liveActivityUpdatedAt[feature] = nil
+        dismissedActivities.remove(feature)
+        liveActivities[feature] = nil
+        if lastDisplayedActivityID == feature { lastDisplayedActivityID = nil }
         // The chosen activity ended: fall back to priority, and if it was
         // on screen in the open island, move to the next active one.
         if preferredActivity == feature { preferredActivity = nil }
+        if isStackOverviewOpen, activityStack.isEmpty {
+            closeStackOverview()
+        }
         // The last activity ending brings back the home screen.
-        if isOpen, selectedFeature == feature, let next = topLiveActivity?.id ?? homeFeature, next != feature {
+        // (Home's own items changing is not an activity ending.)
+        if isOpen, selectedFeature == feature, !endedWasAmbient, let next = mainScreenFeature(), next != feature {
+            navigationDirection = 0
             selectedFeature = next
             registry.feature(next)?.didBecomeVisible()
+        }
+        scheduleExpirationTask()
+        updateDisplayedActivityTracking(now: now)
+    }
+
+    private func updateDisplayedActivityTracking(now: Date = Date()) {
+        guard let shownID = topLiveActivity?.id else {
+            lastDisplayedActivityID = nil
+            return
+        }
+        if lastDisplayedActivityID != shownID {
+            lastDisplayedActivityID = shownID
+            lastAutoSwitchDate = now
+        }
+    }
+
+    /// Schedules a single lightweight task for the earliest expiring activity
+    /// (zero polling when no activities have an expiration date).
+    private func scheduleExpirationTask() {
+        expirationTask?.cancel()
+        let now = Date()
+        let soonest = liveActivities
+            .compactMap { id, activity -> (FeatureID, Date)? in
+                guard let expiry = activity.expiresAt else { return nil }
+                return (id, expiry)
+            }
+            .min { $0.1 < $1.1 }
+
+        guard let (id, expiry) = soonest else { return }
+        let wait = max(0.05, expiry.timeIntervalSince(now))
+        expirationTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            guard let self, !Task.isCancelled else { return }
+            self.expireDueActivities(now: Date())
+        }
+    }
+
+    private func expireDueActivities(now: Date) {
+        let expired = liveActivities.compactMap { id, activity -> FeatureID? in
+            guard let expiry = activity.expiresAt, expiry <= now else { return nil }
+            return id
+        }
+        for id in expired {
+            setLiveActivity(nil, for: id)
+        }
+        if expired.isEmpty {
+            scheduleExpirationTask()
         }
     }
 
     func enqueueAlert(_ alert: IslandAlert) {
+        // Settings › Notifications: switched-off kinds, "Only critical
+        // alerts", duplicates and unchanged states never reach the queue.
+        guard notices.admit(alert, settings: settings) else { return }
         // Same alert as the one showing: update it in place and restart its
         // timer. Keeping the id means no transition, just the new values.
         if let current = currentAlert, let key = alert.key, current.key == key {
@@ -476,18 +884,32 @@ final class IslandController: IslandHost {
     func reset() {
         collapseTask?.cancel()
         alertTask?.cancel()
+        expirationTask?.cancel()
         alertQueue.removeAll()
         currentAlert = nil
         liveActivities.removeAll()
         liveActivityOrder.removeAll()
+        liveActivityUpdatedAt.removeAll()
+        dismissedActivities.removeAll()
+        lastDisplayedActivityID = nil
+        lastAutoSwitchDate = nil
         preferredActivity = nil
+        isStackOverviewOpen = false
         isOpen = false
         isHovering = false
     }
 
+    #if DEBUG
+    /// Self-tests only: the open island showing nothing.
+    func debugClearSelection() {
+        selectedFeature = nil
+    }
+    #endif
+
     /// Picks another tab if the selected feature was switched off.
     func featuresChanged() {
         if let selected = selectedFeature, !registry.isActive(selected) {
+            navigationDirection = 0
             selectedFeature = visibleFeatures.first { registry.isActive($0.id) }?.id
         }
     }

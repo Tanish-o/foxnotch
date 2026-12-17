@@ -14,12 +14,13 @@ FOXNOTCH is a single macOS app target written in Swift. SwiftUI draws every view
 ```
 FoxNotch/
 ├── App/              main.swift (lifecycle + agent helper modes), AppDelegate (wiring), AppIdentity
-├── Core/             IslandFeature protocol, FeatureRegistry, IslandController (state machine), ActivityManager
+├── Core/             IslandFeature protocol, FeatureRegistry, IslandController (state machine), ActivityManager, IslandNotice (notification kinds + filter)
 │                     (priorities), IslandCompanion, SecretStore (Keychain), Network, Log, observe()
 ├── IslandWindow/     IslandPanel (NSPanel), IslandWindowController (placement, hover), NotchGeometry
 ├── IslandUI/         IslandRootView, IslandShape, IslandGlowView, AppsLauncher (Apps button + feature grid), shared components
 ├── Appearance/       Theme (colours, fonts)
-├── Settings/         AppSettings (UserDefaults), SettingsView, SettingsWindowController
+├── Onboarding/       First-launch welcome: OnboardingPolicy (who sees it), OnboardingView, OnboardingWindowController
+├── Settings/         AppSettings (UserDefaults), SettingsView, feature panes, SettingsWindowController
 ├── Permissions/      Status and System Settings links for each permission
 ├── Hotkeys/          KeyShortcut, HotKeyManager (Carbon), ShortcutRecorder
 ├── UpdateManager/    GitHub Releases check
@@ -160,3 +161,16 @@ Feature switches are stored as the set of *disabled* IDs, so new features start 
 ## Logging
 
 `os.Logger`, subsystem `com.foxnotch.app`, with categories `app`, `island`, `music`, `calendar`, `hotkeys` and `updates`. User content (event titles, track names) is never logged publicly.
+
+## Notifications and the default view
+
+Every banner reaches the island through `IslandHost.enqueueAlert`, and `IslandController` passes each one through `IslandNoticeFilter` (`Core/IslandNotice.swift`) first. An alert says which switch controls it (`IslandAlert.notice`, an `IslandNotice`), whether it is critical (`isCritical`: shown even with its switch off or "Only critical alerts" on) and its text (`signature`, for duplicates and unchanged states). Features never check notification settings themselves: they set these fields (system events in `SystemEventManager`, activity highlights through `ActivityHighlight.notice` / `isCritical`). Device-specific settings (muted devices, disconnections, how soon a device may show again) are applied in `SystemEventManager`, which knows the device. Hiding a banner never stops a monitor: power, battery, Wi-Fi and Bluetooth always run while FOXNOTCH is on; volume and brightness follow their switches because FOXNOTCH only takes over those keys while it shows them.
+
+Live activities name their "Around the notch" switch in `LiveActivity.indicator`; `IslandController.topLiveActivity` skips the switched-off ones (the activity keeps running and stays in the activity selector).
+
+`AppSettings.startView` (Settings › Personalisation) is read by `IslandController.defaultFeature()` when the island opens without a specific feature, and when the activity being viewed ends. An alert's own feature still wins; a chosen view that is switched off or missing falls back to Home.
+
+## Navigating between views
+
+`IslandController.navigableFeatures` (enabled, running features in island order) and `navigate(by:)` are the model; `select(_:direction:)` records which way the view changed so `IslandRootView` can slide the new view in from that side. Input lives in the window layer: `IslandWindowController` turns trackpad scroll phases into steps through `IslandSwipeTracker` and handles ← / → / Escape (`IslandKeyCommand`) that reach `IslandPanel.keyDown`; it also decides when the panel may take keyboard focus (`updateKeyFocus`). VoiceOver uses the same `navigate(by:)` through accessibility actions.
+

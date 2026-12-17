@@ -281,3 +281,76 @@ Cost: one reading ≈ 0.3 ms (+0.5 ms with processes). Drawing dominated: SwiftU
 - Contrast checks in `--test-fox`: light text > 12:1 on the light surface, highlight purple > 4.5:1, status colours > 3:1.
 - `ImageRenderer` can't draw the Home Screen editor's canvas (drag-and-drop, focus) and shows a placeholder in both modes; that render is not a check.
 
+## Notifications settings (2026-12-17)
+
+- Telling an iPhone, iPad or Mac from an accessory uses the Bluetooth class of device that IOBluetooth reports (`deviceClassMajor`: 0x02 phone, 0x01 computer; iPads report as computers) plus the device name as a fallback. Public API, no extra permission beyond Bluetooth. A device that reports neither (rare) counts as an accessory and can still be muted individually.
+- The paired-device list in Settings › Notifications comes from `IOBluetoothDevice.pairedDevices()`. It is only read once Bluetooth permission is granted, so opening Settings never triggers the permission prompt by itself.
+- Continuity / Handoff / Personal Hotspot traffic doesn't always surface as a Bluetooth connect event; FOXNOTCH only sees what IOBluetooth's connect notifications report, so not every phone link will produce (or need muting of) a banner.
+- macOS offers no API to show or hide FOXNOTCH's banners in Notification Center's Focus filters: these are island banners drawn by FOXNOTCH, not `UNUserNotificationCenter` notifications, so Focus modes don't silence them. "Only critical alerts" is FOXNOTCH's own equivalent.
+- Hiding a kind never stops its monitor (except volume/brightness, whose monitors are tied to taking over the keys). The monitors are event-driven (IOKit power notifications, `NWPathMonitor`, IOBluetooth notifications), so keeping them running costs nothing measurable at rest.
+
+## Island keyboard focus and swipes (2026-12-17)
+
+- The island is a `.nonactivatingPanel` `NSPanel`: it can be the key window (receive keys) without activating FOXNOTCH, so the app you're using stays frontmost. `canBecomeKey` is true only while the island is open; FOXNOTCH makes it key after a click inside it (`sendEvent`) or when opened with its shortcut. AppKit has no public call to resign key on request; ordering the panel out and straight back in (while it can't become key) hands keyboard focus back to the active app. This happens within one run-loop pass, so it shouldn't be visible; verify on the Mac (TEST_PLAN 18.11).
+- Keys arrive at `NSWindow.keyDown` only after every responder (SwiftUI's hosting view, text fields, focused controls) declined them, so handling ← / → there never takes them from a text field or a control that uses them.
+- Swipes are read from `.scrollWheel` events with `phase` / `momentumPhase` (trackpads only; `hasPreciseScrollingDeltas`). `scrollingDeltaX < 0` means the content moves left, which with natural scrolling is the fingers moving left. Following the content (not the fingers) matches Safari's page swipes and the user's scroll direction setting.
+- macOS's own "swipe between pages" gesture (`NSEvent.trackSwipeEvent`) needs the system setting "Swipe between pages" and is meant for full-window page navigation; reading scroll phases works regardless of that setting and lets content that scrolls sideways keep its gestures.
+- SwiftUI's `ScrollView` on macOS is backed by an `NSScrollView`, found by hit-testing the hosting view; a document wider than its clip view means the content scrolls sideways, and the swipe is left to it.
+
+## Increase Contrast and the welcome (2026-12-17)
+
+- FOXNOTCH sets `NSApp.appearance` to a named `.darkAqua` / `.aqua` (or nil for System). Whether AppKit then substitutes the high-contrast variant under Increase Contrast isn't documented, so `Theme`'s high-contrast colours check both the drawing appearance's name and `NSWorkspace.accessibilityDisplayShouldIncreaseContrast` (cached in `Theme.increasesContrast`, updated on `accessibilityDisplayOptionsDidChangeNotification`). To make every window resolve its dynamic colours again, `AppearanceManager` sets the opposite appearance and then the chosen one in the same run-loop turn (no frame is drawn in between). Unverified on hardware as of 2026-12-17.
+- The welcome window forces `.darkAqua` regardless of the app appearance (brand moment, white text on deep black). Grouped `Form`s inside it use `.scrollContentBackground(.hidden)` to sit on the black.
+- Opening System Settings › Accessibility › Display uses `x-apple.systempreferences:com.apple.Accessibility-Settings.extension?Display`; if a macOS version ignores the anchor it opens Accessibility.
+
+## Permissions in the welcome (2026-12-17)
+
+- Accessibility (`AXIsProcessTrusted`) has no "denied" state: an app is trusted or not. FOXNOTCH records when it has shown the prompt (`askedAccessibilityForVolumeKeys`) and from then on shows a missing grant as "Not allowed", with a button that opens System Settings instead of prompting again.
+- The volume/brightness key takeover asks for Accessibility once by itself (`requestAccessibilityOnce`). On a new install that used to happen at launch, before anything explained it; now `Permissions.defersAutomaticPrompts` holds it while the welcome is open, and System Events' 2-second retry asks after setup ends (only if still needed and never asked).
+- Calendar and Location prompts appear only from their buttons; after a refusal their status is `.denied` and the button opens System Settings, so macOS never re-prompts. Bluetooth and Automation are asked by macOS itself when first used; FOXNOTCH only shows status / opens settings.
+- Live previews in the welcome reuse each feature's `makeExpandedView()`. They run while visible (System Stats samples only while its view is on screen, as in the island).
+
+
+## AI usage sources (2026-12-17)
+
+Checked against the real tools installed in the cloud container; versions noted. All reads are read-only.
+
+- **Claude Code 2.1.351, `get_usage`:** run `claude --print --input-format stream-json --output-format stream-json --verbose --no-session-persistence --tools "" --strict-mcp-config --mcp-config '{"mcpServers":{}}' --setting-sources "" --settings '{"disableAllHooks":true}'`, send `initialize`, then `{"type":"control_request","request_id":"usage","request":{"subtype":"get_usage"}}`. The answer has `subscription_type`, `rate_limits_available` and `rate_limits` (`five_hour`, `seven_day`, `seven_day_opus`, `seven_day_sonnet`, each `utilization` 0–100 and `resets_at`). Signed out: `rate_limits_available:false`, `rate_limits:null`. Other internal keys in the binary are ignored. Signed-in output not yet seen.
+- **Claude Code transcripts:** `~/.claude/projects/<folder>/*.jsonl` (also `~/.config/claude/projects`). Assistant lines carry `message.id`, `requestId` and `message.usage` (`input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation.ephemeral_5m/1h_input_tokens`, `output_tokens_details.thinking_tokens`, `server_tool_use.web_search_requests`, `speed`, `inference_geo`). One response is repeated once per content block, so it is deduped by message id + request id. `<synthetic>` lines are skipped.
+- **Codex 0.178.0:** `codex app-server generate-json-schema` gives the official schemas. `account/rateLimits/read` returns `rateLimits` plus `rateLimitsByLimitId` (`codex` is the main bucket), with `primary`/`secondary` `{usedPercent, windowDurationMins, resetsAt}` (Unix seconds), `planType`, `credits` and `individualLimit`. Account token usage returns `dailyUsageBuckets`. Signed out: `account/read` → `{"account":null,"requiresOpenaiAuth":true}`. Rollout logs `~/.codex/sessions/**/rollout-*.jsonl` (and `archived_sessions`): `session_meta`, `turn_context`, `event_msg` `token_count` (`total_token_usage`, `last_token_usage`, `rate_limits`), `token_usage_record`. Cached input is part of input, reasoning part of output.
+- **Gemini CLI 0.74.0:** `~/.gemini/tmp/<project>/chats/session-*.jsonl` is append-only: a metadata line, then messages with `tokens {input, output, cached, thoughts, tool, total}`. A reply is appended again once its tokens arrive (deduped by id). Older versions write whole `session-*.json` files.
+- **OpenCode 1.19.6:** SQLite `~/.local/share/opencode/opencode.db`, table `message` (`data` JSON: `role`, `modelID`, `providerID`, `tokens {input, output, reasoning, cache {read, write}}`, `cost`, `time.completed`). Opened read-only (`SQLITE_OPEN_READONLY`).
+- **Cursor:** no local token or quota data; its usage is on private account pages, so unsupported.
+- **Prices:** Claude prices from the official pricing page (2026-12-17) in `AgentPricing`. OpenAI and Google pricing hosts were not reachable from the cloud session, so no prices are encoded for them.
+- **Archive:** `Application Support/<app>/agent-usage/archive.json` (folder 0700, file 0600): day buckets, seen keys and file cursors only, no text. A file whose inode changes or that shrinks is re-read; keys prevent double counting.
+
+## Energy: Low Power Mode and "unseen" (2026-12-17)
+
+- **Low Power Mode:** `ProcessInfo.processInfo.isLowPowerModeEnabled` (macOS 12+), with `Notification.Name.NSProcessInfoPowerStateDidChange` posted on an arbitrary thread (observe with `queue: .main`). Public API, no entitlement.
+- **Nobody can see the island:**
+  - `NSWorkspace.screensDidSleep` / `screensDidWake`.
+  - `sessionDidResignActive` / `sessionDidBecomeActive` (fast user switching; the lock screen also resigns the session).
+  - `didWake`.
+  - The screen saver's distributed notifications `com.apple.screensaver.didstart` / `didstop` (widely used, not formally documented; harmless if they stop arriving).
+- **Timeline schedules:** `TimelineView(.animation)` follows the display link. Custom schedules (the fox's) and `.periodic` run on timers and keep firing while the displays sleep, which is why the fox and Home's ambient light now check `EnergyMonitor.animationsRunning`.
+- **Observed properties:** assigning a value to an `@Observable` property invalidates its readers even when the value is equal. Compare before assigning in samplers.
+- **Not used: window occlusion** (`NSWindow.occlusionState`). A non-activating status-level panel could be reported occluded while visible, which would freeze the island. Fullscreen apps and other Spaces therefore don't pause animations.
+
+## Agent task monitoring (2026-12-17)
+
+Checked against real files and the real tools in the cloud container (Claude Code 2.1.351, Codex 0.178.0, OpenCode 1.19.6). Cursor is not available there.
+
+- **Claude Code transcripts** (`~/.claude/projects/<folder>/<session>.jsonl`; sub-agents in `<session>/subagents/`, not sessions):
+  - A turn opens with a user line (string or text blocks; `origin.kind` `human`). It closes with an assistant line whose `stop_reason` is `end_turn` / `stop_sequence` / `max_tokens` / `refusal`.
+  - The same reply can repeat its end line once per content block; it counts once because the turn is already closed.
+  - Interruption: a user text block `[Request interrupted by user]` (also `… for tool use]`).
+  - Failure: an assistant line with `isApiErrorMessage: true`, model `<synthetic>`, `error` (seen: `rate_limit`; `apiError` `usage_limit_reached`).
+  - Not turns: `isMeta` lines (skills), `isCompactSummary` lines (after compaction), `isSidechain` lines (sub-agents), `<command-name>` / `<local-command-…>` lines.
+  - Other line types seen (ignored): `attachment`, `system` (`stop_hook_summary`, `compact_boundary`), `last-prompt`, `custom-title`, `mode`, `queue-operation`.
+  - Permission prompts are not written to the transcript: "Needs you" for Claude comes only from the Notification hook.
+- **Claude Code session registry:** `~/.claude/sessions/<pid>.json` has `pid`, `sessionId`, `cwd`, `status` (seen `busy`), `updatedAt`… FOXNOTCH reads only `pid` and `sessionId`. Next to it are `<pid>.<hash>.key` files: never opened. The `status` values aren't documented, so they aren't used.
+- **Codex rollout logs:** `event_msg` payload types confirmed in the 0.178.0 binary: `task_started`, `task_complete`, `turn_aborted` (reason `interrupted`), `exec_approval_request`, `apply_patch_approval_request`, `request_user_input`, `error`, `stream_error`. Whether approval requests are written to the rollout file is unverified (harmless if not). The app-server's `TurnStatus` is `completed | interrupted | failed | inProgress`.
+- **OpenCode 1.x:** an assistant `message.data` with `time.completed` null is being written; `finish` `tool-calls` / `unknown` means the loop goes on; another `finish` ends the task. `error.name` `MessageAbortedError` means the user stopped it; others (`APIError`, `ProviderAuthError`, `UnknownError`, `MessageOutputLengthError`) are failures. Names confirmed in the 1.19.6 binary; a real database with these rows not yet seen.
+- **Cursor:** `~/.cursor/projects/<slug>/agent-transcripts/…jsonl`, `role` lines and `{"type":"turn_ended","status":…}` (as vorssaint-utils documents). **Unverified**; the folder's slug isn't turned back into a name (ambiguous).
+- **FSEvents:** `kFSEventStreamCreateFlagFileEvents` gives per-file paths. Appends can be delayed, so a 3-second check runs while a turn is open (stat only, reading just the new bytes). Dropped events (`MustScanSubDirs`, `UserDropped`, `KernelDropped`) trigger a full look at recent logs.
+- **Gemini CLI** chats have no turn-end marker, so Gemini tasks come from its hooks only.

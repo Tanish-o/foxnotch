@@ -107,4 +107,41 @@ struct SystemEvent: Equatable {
     /// refreshes it if it is still on screen.
     var isFollowUp = false
     var change: Change?
+    /// The Bluetooth device the event is about, so it can be muted and
+    /// phones can be told apart from accessories.
+    var device: SystemEventDevice? = nil
+
+    /// The Settings › Notifications switch for this banner.
+    var notice: IslandNotice {
+        switch kind {
+        case .volume: .volume
+        case .brightness: .brightness
+        case .power: .power
+        case .battery: .battery
+        case .wifi: .wifi
+        case .bluetooth: device?.isPhoneOrComputer == true ? .phones : .bluetooth
+        }
+    }
+
+    /// Shown even with its kind switched off or "Only critical alerts" on.
+    var isCritical: Bool { priority == .criticalBattery }
+
+    /// A device connected (true), disconnected (false), or neither (nil).
+    var deviceConnected: Bool? {
+        switch change {
+        case .some(.deviceConnected): true
+        case .some(.deviceDisconnected): false
+        default: nil
+        }
+    }
+}
+
+/// A Bluetooth device as FOXNOTCH remembers it for muting: its address (a
+/// stable id that stays on this Mac) and its name.
+struct SystemEventDevice: Equatable, Hashable, Identifiable, Sendable {
+    var id: String
+    var name: String
+    /// iPhone, iPad and other Macs: Continuity and Personal Hotspot connect
+    /// them often, so they have their own switch.
+    var isPhoneOrComputer: Bool
 }

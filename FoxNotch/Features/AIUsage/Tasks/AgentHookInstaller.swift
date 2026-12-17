@@ -30,6 +30,7 @@ enum AgentHookInstaller {
         case .claude: ["UserPromptSubmit", "PostToolUse", "Stop", "StopFailure", "Interrupt", "Notification", "SessionEnd"]
         case .codex: ["UserPromptSubmit", "Stop", "Interrupt", "SessionEnd"]
         case .gemini: ["BeforeAgent", "AfterAgent", "Notification", "SessionEnd"]
+        case .opencode, .cursor: []
         }
     }
 
@@ -40,12 +41,17 @@ enum AgentHookInstaller {
         case .claude: home.appending(path: ".claude/settings.json")
         case .codex: home.appending(path: ".codex/config.toml")
         case .gemini: home.appending(path: ".gemini/settings.json")
+        // No hooks: never written (see `connect`).
+        case .opencode: home.appending(path: ".config/opencode/opencode.json")
+        case .cursor: home.appending(path: ".cursor/settings.json")
         }
     }
 
     static func state(_ agent: TaskAgent, installed: Bool) -> State {
-        guard installed else { return .notInstalled }
+        guard installed, TaskAgent.hookable.contains(agent) else { return .notInstalled }
         switch agent {
+        case .opencode, .cursor:
+            return .notInstalled
         case .codex:
             let text = (try? String(contentsOf: settingsURL(agent), encoding: .utf8)) ?? ""
             return text.contains(blockStart) ? .connected : .available
@@ -60,8 +66,9 @@ enum AgentHookInstaller {
 
     @discardableResult
     static func connect(_ agent: TaskAgent) -> Bool {
-        guard let command = command(for: agent) else { return false }
+        guard TaskAgent.hookable.contains(agent), let command = command(for: agent) else { return false }
         switch agent {
+        case .opencode, .cursor: return false
         case .codex: return connectCodex(command)
         case .claude, .gemini:
             var settings = readJSON(settingsURL(agent)) ?? [:]
@@ -89,6 +96,7 @@ enum AgentHookInstaller {
     @discardableResult
     static func disconnect(_ agent: TaskAgent) -> Bool {
         switch agent {
+        case .opencode, .cursor: return true
         case .codex: return disconnectCodex()
         case .claude, .gemini:
             guard var settings = readJSON(settingsURL(agent)), var hooks = settings["hooks"] as? [String: Any] else { return true }

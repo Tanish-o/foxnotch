@@ -20,6 +20,9 @@ final class IslandWindowController {
     private var trackingTimer: Timer?
     private var observers: [NSObjectProtocol] = []
     private(set) var isVisible = false
+    private var swipe = IslandSwipeTracker()
+    /// Events of a gesture whose axis isn't decided yet.
+    private var heldScrolls: [NSEvent] = []
 
     init(controller: IslandController, settings: AppSettings, companion: IslandCompanion? = nil) {
         self.controller = controller
@@ -75,6 +78,15 @@ final class IslandWindowController {
             }
         })
 
+        panel.onKey = { [weak self] event in
+            MainActor.assumeIsolated { self?.handleKey(event) ?? false }
+        }
+        // Keyboard focus follows the island: allowed while it is open, taken
+        // when it was opened from the keyboard, given back when it closes.
+        observeChanges({ [controller] in [controller.isOpen, controller.wantsKeyFocus] }) { [weak self] _ in
+            self?.updateKeyFocus()
+        }
+
         observeChanges({ [settings] in settings.displayChoice }) { [weak self] _ in self?.layout() }
         observeChanges({ [settings] in settings.floatingIslandOffset }) { [weak self] _ in self?.layout() }
     }
@@ -100,6 +112,7 @@ final class IslandWindowController {
     func hide() {
         guard isVisible else { return }
         isVisible = false
+        panel.allowsKeyFocus = false
         stopTracking()
         panel.orderOut(nil)
         Log.island.info("Island hidden")
@@ -156,6 +169,19 @@ final class IslandWindowController {
         }) {
             monitors.append(local)
         }
+        // Two-finger swipes over the open island switch views. A local
+        // monitor sees the panel's scroll events before its views do, so a
+        // navigation swipe never also scrolls the content underneath.
+        if let scroll = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel, handler: { [weak self] event in
+            // Only a Bool leaves the closure: NSEvent isn't Sendable.
+            let isConsumed = MainActor.assumeIsolated {
+                guard let self else { return false }
+                return self.handleScroll(event, at: event.locationInWindow) { self.panel.sendEvent($0) } == nil
+            }
+            return isConsumed ? nil : event
+        }) {
+            monitors.append(scroll)
+        }
         if let clicks = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
@@ -191,6 +217,119 @@ final class IslandWindowController {
         updateTrackingTimer(needed: takesMouse || controller.isOpen)
     }
 
+    // MARK: - View navigation
+
+    /// Swipes: see `IslandSwipeTracker`. Returns nil to swallow the event.
+    /// Held events that turn out to belong to the content go to `deliver`
+    /// first, in order.
+    private func handleScroll(_ event: NSEvent, at location: NSPoint, deliver: (NSEvent) -> Void) -> NSEvent? {
+        guard event.window === panel, event.hasPreciseScrollingDeltas else { return event }
+        guard controller.isOpen, !controller.isLauncherOpen else {
+            if controller.swipeProgress != 0 { controller.swipeProgress = 0 }
+            heldScrolls.removeAll()
+            return event
+        }
+        let output: IslandSwipeTracker.Output
+        if !event.momentumPhase.isEmpty {
+            output = swipe.momentum(ended: event.momentumPhase.contains(.ended) || event.momentumPhase.contains(.cancelled))
+        } else if event.phase.contains(.began) {
+            heldScrolls.removeAll()
+            swipe.begin(room: scrollRoom(at: location))
+            output = swipe.change(deltaX: event.scrollingDeltaX, deltaY: event.scrollingDeltaY)
+        } else if event.phase.contains(.changed) {
+            output = swipe.change(deltaX: event.scrollingDeltaX, deltaY: event.scrollingDeltaY)
+        } else if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
+            output = swipe.end()
+        } else {
+            return event   // .mayBegin, or a mouse wheel without phases
+        }
+
+        if output == .hold {
+            heldScrolls.append(event)
+            return nil
+        }
+        let held = heldScrolls
+        heldScrolls.removeAll()
+
+        switch output {
+        case .hold:
+            return nil
+        case .pass:
+            held.forEach(deliver)
+            return event
+        case .consume(let progress):
+            setSwipeProgress(progress)
+            return nil
+        case .navigate(let step):
+            setSwipeProgress(0)
+            if controller.navigate(by: step) {
+                // A light tick on the trackpad, like snapping into place.
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            }
+            return nil
+        }
+    }
+
+    private func setSwipeProgress(_ progress: CGFloat) {
+        let value = controller.prefersReducedMotion ? 0 : progress
+        guard value != controller.swipeProgress else { return }
+        if value == 0 {
+            withAnimation(.smooth(duration: 0.25)) { controller.swipeProgress = 0 }
+        } else {
+            controller.swipeProgress = value
+        }
+    }
+
+    /// How far the content at a point can still scroll sideways (SwiftUI's
+    /// horizontal scroll views are NSScrollViews).
+    private func scrollRoom(at location: NSPoint) -> IslandSwipeTracker.ScrollRoom {
+        guard let content = panel.contentView else { return .none }
+        let point = content.superview?.convert(location, from: nil) ?? location
+        var view = content.hitTest(point)
+        while let current = view {
+            if let scrollView = current as? NSScrollView, let document = scrollView.documentView,
+               document.frame.width > scrollView.contentView.bounds.width + 1 {
+                let visible = scrollView.contentView.bounds
+                return .init(left: visible.minX > document.frame.minX + 1, right: visible.maxX < document.frame.maxX - 1)
+            }
+            view = current.superview
+        }
+        return .none
+    }
+
+    /// Arrow keys and Escape, once the island has keyboard focus.
+    private func handleKey(_ event: NSEvent) -> Bool {
+        guard controller.isOpen,
+              let command = IslandKeyCommand.command(keyCode: event.keyCode, modifiers: event.modifierFlags) else { return false }
+        switch command {
+        case .previousView:
+            if !controller.navigate(by: -1) { NSSound.beep() }
+        case .nextView:
+            if !controller.navigate(by: 1) { NSSound.beep() }
+        case .close:
+            if controller.isLauncherOpen {
+                withAnimation(.smooth(duration: 0.24)) { controller.closeLauncher() }
+            } else {
+                controller.collapse()
+            }
+        }
+        return true
+    }
+
+    private func updateKeyFocus() {
+        panel.allowsKeyFocus = isVisible && controller.isOpen
+        if panel.allowsKeyFocus {
+            if controller.wantsKeyFocus, !panel.isKeyWindow { panel.makeKey() }
+        } else if panel.isKeyWindow {
+            // Give keyboard focus back to the app the user was in. A
+            // non-activating panel can't resign key on request; taking it
+            // off screen and straight back (it can no longer become key)
+            // returns focus, within the same frame.
+            panel.orderOut(nil)
+            if isVisible { panel.orderFrontRegardless() }
+        }
+    }
+
     /// Whether a screen point is over the companion as drawn now.
     private func isOverCompanion(_ point: NSPoint) -> Bool {
         guard let rect = companion?.interactionRect() else { return false }
@@ -205,9 +344,13 @@ final class IslandWindowController {
     /// while the island is idle.
     private func updateTrackingTimer(needed: Bool) {
         if needed, trackingTimer == nil {
-            let timer = Timer(timeInterval: 1.0 / 20.0, repeats: true) { [weak self] _ in
+            // 20 checks a second (10 in Low Power Mode), with leeway so
+            // macOS can batch the wake-ups with others.
+            let rate = EnergyMonitor.shared.frameRate(20)
+            let timer = Timer(timeInterval: 1 / rate, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.updatePointer() }
             }
+            timer.tolerance = 0.25 / rate
             RunLoop.main.add(timer, forMode: .common)
             trackingTimer = timer
         } else if !needed, let timer = trackingTimer {
@@ -216,3 +359,36 @@ final class IslandWindowController {
         }
     }
 }
+
+#if DEBUG
+/// `--test-swipe` only: the real panel and views, unseen, driven by
+/// scroll and key events the test makes.
+extension IslandWindowController {
+    var debugPanel: NSPanel { panel }
+
+    func debugShowUnseen() {
+        layout()
+        panel.alphaValue = 0
+        panel.orderFrontRegardless()
+    }
+
+    /// Runs the event through the swipe handling as the event monitor does.
+    /// Events left alone go straight to the scroller under `location`:
+    /// made-up events carry no usable position for the window to route by.
+    func debugScroll(_ event: NSEvent, at location: NSPoint) {
+        let scroller = debugScroller(at: location)
+        if let event = handleScroll(event, at: location, deliver: { scroller?.scrollWheel(with: $0) }) {
+            scroller?.scrollWheel(with: event)
+        }
+    }
+
+    func debugScroller(at location: NSPoint) -> NSScrollView? {
+        var view = panel.contentView?.hitTest(location)
+        while let current = view {
+            if let scrollView = current as? NSScrollView { return scrollView }
+            view = current.superview
+        }
+        return nil
+    }
+}
+#endif

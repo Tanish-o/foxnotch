@@ -64,7 +64,8 @@ final class FileTransferFeature: IslandFeature {
             leadingWidth: 48,
             trailingWidth: 48,
             leading: AnyView(TransferCompactLeading(monitor: monitor)),
-            trailing: AnyView(TransferCompactTrailing(monitor: monitor))
+            trailing: AnyView(TransferCompactTrailing(monitor: monitor)),
+            indicator: .downloads
         ) : nil, for: id)
     }
 
@@ -79,7 +80,8 @@ final class FileTransferFeature: IslandFeature {
             subtitle: transfer.finalName,
             trailing: done ? TransferFormat.bytes(transfer.bytes) : "Cancelled or failed",
             tone: done ? .positive : .warning,
-            duration: 3
+            duration: 3,
+            notice: .downloads
         ))
     }
 }

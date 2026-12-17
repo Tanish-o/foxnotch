@@ -21,13 +21,13 @@ final class AIUsageService {
     private(set) var lastRefresh: Date?
 
     @ObservationIgnored private let secrets = SecretStore.shared
-    @ObservationIgnored private var timer: Task<Void, Never>?
     @ObservationIgnored private var inFlight = false
     @ObservationIgnored var onLevelChange: ((any AIUsageProvider, AIUsageSnapshot) -> Void)?
     @ObservationIgnored private var lastLevels: [String: AIUsageSnapshot.Level] = [:]
 
-    static let backgroundInterval: Duration = .seconds(30 * 60)
+    static let backgroundInterval: TimeInterval = 30 * 60
     static let staleAfter: TimeInterval = 5 * 60
+    private static let clockKey = "ai-usage.api-providers"
 
     var configuredProviders: [any AIUsageProvider] {
         AIUsageProviders.all.filter { secrets.isSet(AIUsageProviders.account(for: $0)) }
@@ -36,19 +36,14 @@ final class AIUsageService {
     func start() {
         Connectivity.shared.start()
         refresh()
-        timer?.cancel()
-        timer = Task { @MainActor [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: Self.backgroundInterval)
-                guard let self, !Task.isCancelled else { return }
-                self.refresh()
-            }
+        // On the shared background clock (one timer for all slow checks).
+        CoarseClock.shared.schedule(Self.clockKey, every: Self.backgroundInterval) { [weak self] in
+            self?.refresh()
         }
     }
 
     func stop() {
-        timer?.cancel()
-        timer = nil
+        CoarseClock.shared.cancel(Self.clockKey)
     }
 
     func refreshIfStale() {
@@ -137,9 +132,11 @@ final class AIUsageFeature: IslandFeature {
     let summary = "AI agents on this Mac: what they're working on (via their hooks, once connected) and the usage each reports, plus optional API-key providers."
 
     /// Provider cards, plus a row per running or recent agent task.
+    /// Taller while token history is shown, so the cards' details fit.
     var expandedContentHeight: CGFloat {
-        let rows = min(tasks.tasks.count, AIAgentTaskList.maxRows)
-        return 172 + (rows == 0 ? 0 : CGFloat(rows) * (AIAgentTaskList.rowHeight + 4) + 4)
+        let history: CGFloat = agents.cards.contains { $0.history != nil } ? 56 : 0
+        let panel: CGFloat = tasks.tasks.isEmpty ? 0 : AIAgentTaskPanel.height(taskCount: tasks.tasks.count) + 6
+        return 172 + history + panel
     }
 
     let service = AIUsageService()
@@ -149,9 +146,14 @@ final class AIUsageFeature: IslandFeature {
     private let activities: ActivityManager
     private var isActive = false
 
-    /// What the collapsed island shows for AI: a working agent, or the
-    /// selected provider's usage.
-    private enum LiveKind: Equatable { case none, usage, task }
+    /// What the collapsed island shows for AI: a working (or just
+    /// finished) agent task, or the selected provider's usage. The task's
+    /// id and state are part of it, so the Smart Activity Stack's card is
+    /// updated when they change.
+    private enum LiveKind: Equatable {
+        case none, usage
+        case task(id: String, phase: AIAgentTaskPhase, others: Int)
+    }
     private var liveShown = LiveKind.none
     /// The task picked in the island (in memory; tasks are short-lived).
     private(set) var selectedTaskID: String?
@@ -166,18 +168,46 @@ final class AIUsageFeature: IslandFeature {
         observeChanges({ [weak self] in self?.wantsLive ?? .none }) { [weak self] _ in
             self?.updateLive()
         }
+        observeChanges({ [weak self] in self?.settings.aiLocalUsageHistory ?? false }) { [weak self] enabled in
+            guard let self, self.isActive else { return }
+            self.agents.localHistoryEnabled = enabled
+        }
+        observeChanges({ [weak self] in self?.settings.aiClaudeLiveLimits ?? true }) { [weak self] _ in
+            guard let self, self.isActive else { return }
+            ClaudeLiveLimits.shared.retrySoon()
+            self.agents.refresh()
+        }
+        observeChanges({ [weak self] in
+            [self?.settings.aiTaskLogMonitoring ?? true, self?.settings.aiTaskSummaries ?? true]
+        }) { [weak self] values in
+            guard let self, self.isActive else { return }
+            self.tasks.setLogMonitoring(values[0], summaries: values[1])
+        }
     }
 
-    /// The task shown when collapsed: the picked one while it's active,
-    /// else the most recently updated active one.
+    /// The task shown when collapsed and at the top of the expanded panel:
+    /// the picked one while it's active, else the most recently updated
+    /// active one, else (briefly) the one that just finished.
     var shownTask: AIAgentTask? {
         let active = tasks.activeTasks
         if let id = selectedTaskID, let task = active.first(where: { $0.id == id }) { return task }
-        return active.max { $0.updatedAt < $1.updatedAt }
+        if let task = active.max(by: { $0.updatedAt < $1.updatedAt }) { return task }
+        if let finished = tasks.justFinished {
+            return tasks.tasks.first { $0.id == finished.id } ?? finished
+        }
+        return nil
+    }
+
+    /// The task the expanded panel shows: the shown one, or the picked one
+    /// even after it finished, or the most recent.
+    var panelTask: AIAgentTask? {
+        if let id = selectedTaskID, let task = tasks.tasks.first(where: { $0.id == id }) { return task }
+        return shownTask ?? tasks.tasks.max { $0.updatedAt < $1.updatedAt }
     }
 
     func selectTask(_ id: String) {
         selectedTaskID = id
+        updateLive()
     }
 
     /// The selected provider card, or the first one that reports usage.
@@ -204,8 +234,9 @@ final class AIUsageFeature: IslandFeature {
             self?.taskFinished(task)
         }
         service.start()
+        agents.localHistoryEnabled = settings.aiLocalUsageHistory
         agents.start()
-        tasks.start()
+        tasks.start(logMonitoring: settings.aiTaskLogMonitoring, summaries: settings.aiTaskSummaries)
         updateLive()
     }
 
@@ -233,8 +264,11 @@ final class AIUsageFeature: IslandFeature {
     /// it reports usage and the user wants it around the notch.
     private var wantsLive: LiveKind {
         guard isActive else { return .none }
-        if !tasks.activeTasks.isEmpty { return .task }
-        if settings.aiUsageCompact, agents.card(selectedAgentID)?.usage.usage != nil { return .usage }
+        if let task = shownTask {
+            return .task(id: task.id, phase: task.phase, others: max(0, tasks.activeTasks.count - (task.phase.isActive ? 1 : 0)))
+        }
+        if settings.aiUsageCompact, let card = agents.card(selectedAgentID),
+           card.usage.usage != nil || (card.history?.today.tokens.total ?? 0) > 0 { return .usage }
         return .none
     }
 
@@ -253,13 +287,31 @@ final class AIUsageFeature: IslandFeature {
                 leading: AnyView(AIAgentCompactLeading(service: agents, selectedID: { [weak self] in self?.selectedAgentID })),
                 trailing: AnyView(AIAgentCompactTrailing(service: agents, selectedID: { [weak self] in self?.selectedAgentID }))
             ), for: id)
-        case .task:
+        case .task(_, let phase, let others):
+            // Same size and place as music's artwork and visualizer.
+            let task = shownTask
+            let state: ActivityState = switch phase {
+            case .working: .active
+            case .waitingForInput: .alert
+            case .noUpdates: .paused
+            default: .completed
+            }
+            let subtitle = task.map { task in
+                [task.agent.name, AIAgentTaskText.status(task.phase), task.project, others > 0 ? "+\(others) more" : nil]
+                    .compactMap { $0 }.joined(separator: " · ")
+            }
             activities.setLive(LiveActivity(
                 priority: ActivityPriority.aiTask,
-                leadingWidth: 64,
-                trailingWidth: 64,
+                leadingWidth: 44,
+                trailingWidth: 44,
                 leading: AnyView(AIAgentTaskCompactLeading(monitor: tasks, task: { [weak self] in self?.shownTask })),
-                trailing: AnyView(AIAgentTaskCompactTrailing(monitor: tasks, task: { [weak self] in self?.shownTask }))
+                trailing: AnyView(AIAgentTaskCompactTrailing(monitor: tasks, task: { [weak self] in self?.shownTask })),
+                indicator: .aiTasks,
+                category: .interactive,
+                state: state,
+                subtitle: subtitle,
+                isDismissible: !phase.isActive,
+                expiresAt: phase.isFinished ? Date().addingTimeInterval(AIAgentTaskMonitor.finishedLinger) : nil
             ), for: id)
         }
     }
@@ -272,29 +324,37 @@ final class AIUsageFeature: IslandFeature {
     /// instead of replacing each other; music and other activities come
     /// back afterwards.
     private func taskFinished(_ task: AIAgentTask) {
-        guard settings.aiTaskPopups else { return }
+        // Whether it shows is decided by Settings › Notifications › AI agent
+        // tasks (`aiTaskPopups`); a failure is critical and always shows.
+        var failed = false
+        if case .failed = task.phase { failed = true }
         let (symbol, message, tone): (String, String, ActivityTone) = switch task.phase {
         case .completed: ("checkmark.circle.fill", "Task completed successfully.", .positive)
         case .failed(let reason): ("xmark.octagon.fill", reason.map { "Task failed: \(AIAgentTaskText.readable($0))." } ?? "Task failed.", .critical)
         default: ("stop.circle.fill", "Task stopped before finishing.", .warning)
+        }
+        if settings.aiTaskSystemNotifications {
+            AgentTaskNotifier.post(task)
         }
         activities.flash(ActivityHighlight(
             feature: id,
             key: "task.\(task.id).\(task.turn)",
             priority: ActivityPriority.aiTaskFinished,
             symbol: symbol,
-            title: task.agent.name,
+            title: [task.agent.name, task.project].compactMap { $0 }.joined(separator: " · "),
             subtitle: task.summary.map { "\(message) \($0)" } ?? message,
-            trailing: task.phase == .completed ? "Done" : nil,
+            trailing: AIAgentTaskText.duration(task.elapsed()),
             tone: tone,
-            duration: 4
+            duration: 4,
+            notice: .aiTasks,
+            isCritical: failed
         ))
     }
 
     // MARK: Alerts
 
     private func agentLimitChanged(_ agent: AIProviderCard, _ usage: AIAgentUsage) {
-        guard settings.aiUsageAlerts else { return }
+        // Settings › Notifications › AI usage limits decides whether it shows.
         let reached = usage.level == .limitReached
         let window = usage.mainWindow
         activities.flash(ActivityHighlight(
@@ -306,12 +366,12 @@ final class AIUsageFeature: IslandFeature {
             subtitle: window?.resetsAt.map { AIAgentFormat.reset($0).capitalizingFirst } ?? "As reported by \(agent.name)",
             trailing: window.map { "\(Int($0.remainingPercent.rounded()))% left" },
             tone: reached ? .critical : .warning,
-            duration: 5
+            duration: 5,
+            notice: .aiLimits
         ))
     }
 
     private func limitChanged(_ provider: any AIUsageProvider, _ snapshot: AIUsageSnapshot) {
-        guard settings.aiUsageAlerts else { return }
         let reached = snapshot.level == .limitReached
         activities.flash(ActivityHighlight(
             feature: id,
@@ -322,7 +382,8 @@ final class AIUsageFeature: IslandFeature {
             subtitle: snapshot.resetDescription ?? "As reported by \(provider.name)",
             trailing: snapshot.remainingUSD.map { AIUsageFormat.usd($0) + " left" },
             tone: reached ? .critical : .warning,
-            duration: 5
+            duration: 5,
+            notice: .aiLimits
         ))
     }
 }

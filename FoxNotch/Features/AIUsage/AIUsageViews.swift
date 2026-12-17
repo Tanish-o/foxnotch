@@ -24,7 +24,8 @@ struct AIUsageExpandedView: View {
         } else {
             VStack(spacing: 6) {
                 if !feature.tasks.tasks.isEmpty {
-                    AIAgentTaskList(monitor: feature.tasks, selectedID: feature.shownTask?.id) { feature.selectTask($0) }
+                    AIAgentTaskPanel(monitor: feature.tasks, task: feature.panelTask) { feature.selectTask($0) }
+                        .frame(height: AIAgentTaskPanel.height(taskCount: feature.tasks.tasks.count))
                 }
                 AIProviderGrid(
                     service: agents,

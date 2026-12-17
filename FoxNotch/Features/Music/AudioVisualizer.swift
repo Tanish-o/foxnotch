@@ -7,7 +7,7 @@ import SwiftUI
 /// play state, not a real spectrum.
 ///
 /// Performance: the bars are one `Canvas`, redrawn at most 30 times a
-/// second while playing, with the motion computed from the clock (smoothly
+/// second while playing (15 in Low Power Mode), with the motion computed from the clock (smoothly
 /// interpolated noise). There is no continuous SwiftUI animation, which
 /// would re-render the island at the display's full refresh rate (120 Hz on
 /// ProMotion). While paused the timeline stops and nothing is redrawn; only
@@ -19,7 +19,10 @@ struct AudioVisualizer: View {
     var spacing: CGFloat = 2
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !isPlaying)) { context in
+        // Half the frame rate in Low Power Mode; stopped while nobody can
+        // see it (displays asleep, screen saver, Mac locked).
+        let energy = EnergyMonitor.shared
+        TimelineView(.animation(minimumInterval: 1.0 / energy.frameRate(30), paused: !isPlaying || !energy.animationsRunning)) { context in
             AudioVisualizerBars(
                 time: context.date.timeIntervalSinceReferenceDate,
                 level: isPlaying ? 1 : 0,

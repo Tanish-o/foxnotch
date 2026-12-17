@@ -35,6 +35,22 @@ MainActor.assumeIsolated {
     if CommandLine.arguments.contains("--test-fox") {
         FoxSelfTest.run()
     }
+    // `FoxNotch --test-island` runs the Default Home View and
+    // Notifications checks.
+    if CommandLine.arguments.contains("--test-island") {
+        IslandSelfTest.run()
+    }
+    // `FoxNotch --test-swipe` swipes and steps through the real views.
+    if CommandLine.arguments.contains("--test-swipe") {
+        SwipeSelfTest.run()
+    }
+    // `FoxNotch --test-ai-usage` runs the AI usage and task readers' fixture checks
+    // (scratch folder only; never the user's logs).
+    if CommandLine.arguments.contains("--test-ai-usage") {
+        let usage = AgentUsageSelfTest.runAll()
+        let tasks = AgentTaskSelfTest.runAll()
+        exit(usage && tasks ? 0 : 1)
+    }
     if CommandLine.arguments.contains("--benchmark-stats") {
         DebugSnapshots.benchmarkSystemStats()
     }

@@ -89,8 +89,36 @@ final class BluetoothMonitor: NSObject, SystemEventMonitor {
             tone: .normal,
             animation: connected ? .bounce : .none,
             duration: 2.6,
-            change: connected ? .deviceConnected(name: name) : .deviceDisconnected(name: name)
+            change: connected ? .deviceConnected(name: name) : .deviceDisconnected(name: name),
+            device: Self.device(device, address: address, name: name)
         )
+    }
+
+    static func device(_ device: IOBluetoothDevice, address: String, name: String) -> SystemEventDevice {
+        SystemEventDevice(id: address, name: name,
+                          isPhoneOrComputer: isPhoneOrComputer(classMajor: device.deviceClassMajor, name: name))
+    }
+
+    /// Bluetooth class 0x02 is a phone, 0x01 a computer (Macs, and iPads,
+    /// which report themselves as computers). The name covers devices that
+    /// report no class.
+    nonisolated static func isPhoneOrComputer(classMajor: UInt32, name: String) -> Bool {
+        if classMajor == 0x01 || classMajor == 0x02 { return true }
+        let lower = name.lowercased()
+        return ["iphone", "ipad", "macbook", "imac", "mac mini", "mac studio", "mac pro"].contains { lower.contains($0) }
+    }
+
+    /// Devices paired with this Mac, for the mute list in Settings ›
+    /// Notifications. Public IOBluetooth API, under the Bluetooth
+    /// permission FOXNOTCH already asks for to show these events.
+    static func pairedDevices() -> [SystemEventDevice] {
+        let devices = (IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice]) ?? []
+        return devices.compactMap { device in
+            guard let address = device.addressString else { return nil }
+            let name = device.name ?? device.nameOrAddress ?? "Bluetooth device"
+            return Self.device(device, address: address, name: name)
+        }
+        .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
     /// An icon from the device's Bluetooth class (and its name for AirPods).

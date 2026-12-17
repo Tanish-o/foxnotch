@@ -72,14 +72,19 @@ private struct IslandContentView: View {
 
             case .live:
                 if let activity = controller.topLiveActivity?.activity {
+                    let overflow = controller.settings.activityStackIndicators ? controller.stackOverflowCount : 0
                     HStack(spacing: 0) {
                         activity.leading
                             .frame(width: activity.leadingWidth, height: notch.height)
                             .frame(width: activity.wingWidth, alignment: .leading)
                         Spacer(minLength: notch.width)
-                        activity.trailing
-                            .frame(width: activity.trailingWidth, height: notch.height)
-                            .frame(width: activity.wingWidth, alignment: .trailing)
+                        HStack(spacing: 3) {
+                            activity.trailing
+                            if overflow > 0 {
+                                StackCountBadge(count: overflow)
+                            }
+                        }
+                        .frame(width: activity.wingWidth, alignment: .trailing)
                     }
                     .padding(.horizontal, layout.topRadius)
                     .frame(height: notch.height)
@@ -108,11 +113,16 @@ private struct IslandContentView: View {
                                 .frame(height: feature.expandedContentHeight)
                                 .padding(.horizontal, 20)
                                 .padding(.top, 6)
+                                // Leans a little with a swipe in progress.
+                                .offset(x: controller.swipeProgress * 14)
+                                .opacity(1 - 0.25 * abs(controller.swipeProgress))
                                 .id(feature.id)
-                                .transition(.opacity)
-                                .opacity(controller.isLauncherOpen ? 0.25 : 1)
-                                .blur(radius: controller.isLauncherOpen ? 6 : 0)
-                                .allowsHitTesting(!controller.isLauncherOpen)
+                                .transition(IslandContentView.pageTransition(
+                                    direction: controller.navigationDirection,
+                                    reducedMotion: controller.prefersReducedMotion))
+                                .opacity(controller.isLauncherOpen || controller.isStackOverviewOpen ? 0.22 : 1)
+                                .blur(radius: controller.isLauncherOpen || controller.isStackOverviewOpen ? 6 : 0)
+                                .allowsHitTesting(!controller.isLauncherOpen && !controller.isStackOverviewOpen)
                             if controller.isLauncherOpen {
                                 // A click anywhere around the launcher closes it.
                                 Color.black.opacity(0.001)
@@ -128,6 +138,19 @@ private struct IslandContentView: View {
                                     )
                                     .zIndex(1)
                             }
+                            if controller.isStackOverviewOpen {
+                                Color.black.opacity(0.001)
+                                    .contentShape(Rectangle())
+                                    .onTapGesture {
+                                        withAnimation(.smooth(duration: 0.24)) { controller.closeStackOverview() }
+                                    }
+                                ActivityStackView(controller: controller)
+                                    .transition(
+                                        .scale(scale: 0.95, anchor: .top)
+                                            .combined(with: .opacity)
+                                    )
+                                    .zIndex(2)
+                            }
                         }
                         .frame(maxHeight: .infinity, alignment: .top)
                     } else {
@@ -139,9 +162,39 @@ private struct IslandContentView: View {
                         .padding(.horizontal, 20)
                     }
                 }
+                .overlay(alignment: .bottom) {
+                    if !controller.isLauncherOpen && !controller.isStackOverviewOpen {
+                        VStack(spacing: Theme.Spacing.xs) {
+                            if controller.showsNavigationHint {
+                                IslandNavigationHint()
+                                    .transition(.opacity.combined(with: .offset(y: controller.prefersReducedMotion ? 0 : 4)))
+                            }
+                            IslandPageIndicator(controller: controller)
+                        }
+                        .padding(.bottom, 3)
+                        .animation(Theme.Motion.animation(Theme.Motion.standard, reduced: controller.prefersReducedMotion),
+                                   value: controller.showsNavigationHint)
+                    }
+                }
+                // VoiceOver: the island's views can be changed from its
+                // actions menu (VO-⌘-Space), the reliable alternative to
+                // swiping.
+                .accessibilityAction(named: "Next view") { _ = controller.navigate(by: 1) }
+                .accessibilityAction(named: "Previous view") { _ = controller.navigate(by: -1) }
                 .transition(IslandContentView.contentTransition)
             }
         }
+    }
+
+    /// The incoming view slides in from the side it was navigated to (next
+    /// from the right, previous from the left) while the outgoing one fades
+    /// out quickly; other changes, and Reduce Motion, just crossfade.
+    static func pageTransition(direction: Int, reducedMotion: Bool) -> AnyTransition {
+        guard direction != 0, !reducedMotion else { return .opacity }
+        return .asymmetric(
+            insertion: .offset(x: CGFloat(direction) * 36).combined(with: .opacity),
+            removal: .opacity.animation(.easeIn(duration: 0.12))
+        )
     }
 
     /// Content only fades: the island's shape provides all the motion.
@@ -173,6 +226,9 @@ private struct ExpandedHeader: View {
             HStack(spacing: 4) {
                 ChannelBadge()
                     .padding(.trailing, 2)
+                if controller.activityStack.count >= 2 || controller.isStackOverviewOpen {
+                    StackOverviewButton(controller: controller)
+                }
                 ForEach(controller.visibleFeatures.filter(\.showsHeaderButton), id: \.id) { feature in
                     FeatureHeaderButton(controller: controller, feature: feature)
                 }
@@ -245,3 +301,84 @@ private struct ForceDark: ViewModifier {
         if active { content.environment(\.colorScheme, .dark) } else { content }
     }
 }
+
+/// A one-line tip above the page dots, shown for the island's first few
+/// openings: how to move between views. Not interactive (clicks go
+/// through to the view under it); VoiceOver users get the same tip from
+/// the page indicator's hint.
+private struct IslandNavigationHint: View {
+    var body: some View {
+        HStack(spacing: Theme.Spacing.xs) {
+            Image(systemName: "hand.draw")
+            Text("Swipe with two fingers, or press")
+            KeyCap(symbol: "arrow.left")
+            KeyCap(symbol: "arrow.right")
+        }
+        .font(Theme.Font.caption)
+        .foregroundStyle(Theme.secondaryText)
+        .padding(.horizontal, Theme.Spacing.s)
+        .padding(.vertical, 3)
+        .background(Capsule().fill(Theme.elevated.opacity(0.92)))
+        .overlay(Capsule().strokeBorder(Theme.hairline))
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private struct KeyCap: View {
+        let symbol: String
+        var body: some View {
+            Image(systemName: symbol)
+                .font(.system(size: 8, weight: .bold))
+                .frame(width: 14, height: 13)
+                .background(RoundedRectangle(cornerRadius: 3, style: .continuous).fill(Theme.raised))
+                .overlay(RoundedRectangle(cornerRadius: 3, style: .continuous).strokeBorder(Theme.hairline))
+        }
+    }
+}
+
+/// Where the open island is among its views: one small dot per view, the
+/// current one a short purple capsule. Shown only when there is more than
+/// one view. Dots can be clicked; VoiceOver reads "View 2 of 5, Music" and
+/// swiping up or down on it changes view.
+private struct IslandPageIndicator: View {
+    let controller: IslandController
+
+    var body: some View {
+        let views = controller.navigableFeatures
+        let current = controller.navigationIndex
+        if views.count > 1 {
+            HStack(spacing: 5) {
+                ForEach(Array(views.enumerated()), id: \.element) { index, id in
+                    let isCurrent = index == current
+                    Capsule()
+                        .fill(isCurrent ? Theme.purple : Theme.wash(0.28))
+                        .frame(width: isCurrent ? 12 : 5, height: 5)
+                        .padding(.vertical, 3)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            guard !isCurrent else { return }
+                            let step = index > (current ?? 0) ? 1 : -1
+                            withAnimation(controller.prefersReducedMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.32)) {
+                                controller.select(id, direction: step)
+                            }
+                            controller.navigationLearned()
+                        }
+                        .help(controller.registry.feature(id)?.title ?? "")
+                }
+            }
+            .animation(controller.prefersReducedMotion ? nil : .smooth(duration: 0.28), value: current)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("View \((current ?? 0) + 1) of \(views.count)")
+            .accessibilityValue(controller.selectedFeatureModule?.title ?? "")
+            .accessibilityHint("Swipe up or down to change view. Left and right arrow keys also change view.")
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: _ = controller.navigate(by: 1)
+                case .decrement: _ = controller.navigate(by: -1)
+                @unknown default: break
+                }
+            }
+        }
+    }
+}
+

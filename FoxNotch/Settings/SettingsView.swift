@@ -12,9 +12,11 @@ struct SettingsContext {
 
 /// The sections of Settings, in sidebar order, grouped like System Settings.
 enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
-    case general, appearance, homeScreen
-    case fox, island, features, systemEvents, activities
-    case shortcuts, permissions
+    // Raw values are stored (the last pane shown), so existing ones keep
+    // their names even where the title changed.
+    case general, appearance, personalisation, island
+    case homeScreen, music, calendar, systemPerformance, activities, fox
+    case notifications, features, shortcuts, accessibility, permissions
     case about
 
     var id: String { rawValue }
@@ -23,12 +25,17 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .general: "General"
         case .appearance: "Appearance"
-        case .homeScreen: "Home Screen"
+        case .personalisation: "Personalisation"
+        case .homeScreen: "Home & Widgets"
+        case .music: "Music"
+        case .calendar: "Calendar"
+        case .systemPerformance: "System Performance"
         case .fox: "FOX Companion"
         case .island: "Island"
         case .features: "Features"
-        case .systemEvents: "System Events"
-        case .activities: "Activities"
+        case .notifications: "Notifications"
+        case .activities: "AI & Activities"
+        case .accessibility: "Accessibility"
         case .shortcuts: "Keyboard Shortcuts"
         case .permissions: "Privacy & Permissions"
         case .about: "About FOXNOTCH"
@@ -39,11 +46,16 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .general: "gearshape.fill"
         case .appearance: "circle.lefthalf.filled"
+        case .personalisation: "sparkles"
         case .homeScreen: "square.grid.2x2.fill"
+        case .music: "music.note"
+        case .calendar: "calendar"
+        case .systemPerformance: "gauge.with.dots.needle.67percent"
+        case .accessibility: "accessibility"
         case .fox: "pawprint.fill"
         case .island: "capsule.fill"
         case .features: "puzzlepiece.extension.fill"
-        case .systemEvents: "bell.badge.fill"
+        case .notifications: "bell.badge.fill"
         case .activities: "bolt.fill"
         case .shortcuts: "keyboard.fill"
         case .permissions: "hand.raised.fill"
@@ -56,11 +68,16 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .general: .gray
         case .appearance: Color(red: 0.2, green: 0.2, blue: 0.25)
+        case .personalisation: Theme.purple
         case .homeScreen: .blue
+        case .music: .pink
+        case .calendar: .red
+        case .systemPerformance: .teal
+        case .accessibility: .blue
         case .fox: .orange
         case .island: Theme.purple
         case .features: .indigo
-        case .systemEvents: .red
+        case .notifications: .red
         case .activities: .green
         case .shortcuts: .gray
         case .permissions: .blue
@@ -70,9 +87,9 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
 
     /// Sidebar groups, separated by a gap.
     static let groups: [[SettingsPane]] = [
-        [.general, .appearance, .homeScreen],
-        [.fox, .island, .features, .systemEvents, .activities],
-        [.shortcuts, .permissions],
+        [.general, .appearance, .personalisation, .island],
+        [.homeScreen, .music, .calendar, .systemPerformance, .activities, .fox],
+        [.notifications, .features, .shortcuts, .accessibility, .permissions],
         [.about],
     ]
 }
@@ -149,12 +166,17 @@ struct SettingsView: View {
         switch pane {
         case .general: GeneralSettingsView(settings: settings, updates: context.updates)
         case .appearance: AppearanceSettingsView(settings: settings)
+        case .personalisation: PersonalisationSettingsView(settings: settings, registry: context.registry)
         case .homeScreen: HomeScreenSettingsView(settings: settings, registry: context.registry)
         case .fox: FoxSettingsView(settings: settings)
         case .island: IslandSettingsView(settings: settings)
         case .features: FeatureSettingsView(settings: settings, registry: context.registry)
-        case .systemEvents: SystemEventsSettingsView(settings: settings)
+        case .notifications: NotificationSettingsView(settings: settings, registry: context.registry)
         case .activities: ActivitiesSettingsView(settings: settings)
+        case .music: MusicSettingsView(settings: settings)
+        case .calendar: CalendarSettingsView(settings: settings)
+        case .systemPerformance: SystemPerformanceSettingsView(settings: settings)
+        case .accessibility: AccessibilitySettingsView(settings: settings)
         case .shortcuts: ShortcutSettingsView(settings: settings, registry: context.registry, hotKeys: context.hotKeys)
         case .permissions: PermissionsSettingsView()
         case .about: AboutSettingsView(updates: context.updates)
@@ -163,7 +185,7 @@ struct SettingsView: View {
 }
 
 /// A row's secondary explanation, in System Settings' caption style.
-private struct Caption: View {
+struct Caption: View {
     let text: String
     init(_ text: String) { self.text = text }
     var body: some View {
@@ -175,7 +197,7 @@ private struct Caption: View {
 }
 
 /// A toggle with a title and a caption under it.
-private struct DetailToggle: View {
+struct DetailToggle: View {
     let title: String
     let detail: String
     @Binding var isOn: Bool
@@ -223,6 +245,7 @@ private struct GeneralSettingsView: View {
     let updates: UpdateManager
     @State private var launchAtLogin = LoginItem.isEnabled
     @State private var needsApproval = LoginItem.needsApproval
+    @State private var welcomeReset = false
 
     var body: some View {
         Form {
@@ -246,6 +269,29 @@ private struct GeneralSettingsView: View {
                 }
             } footer: {
                 Caption("FOXNOTCH has no menu bar icon: right-click the fox (or the island) for its menu. With FOXNOTCH switched off, open it again from Applications to get here.")
+            }
+
+            Section {
+                LabeledContent {
+                    Button("Show Welcome…") { AppCommands.openOnboarding() }
+                } label: {
+                    Text("Welcome and setup")
+                    Caption("The guide from the first launch: what FOXNOTCH does, its permissions, island setup and the fox.")
+                }
+                if OnboardingPolicy.offersReset {
+                    LabeledContent {
+                        Button("Reset Welcome") {
+                            OnboardingPolicy.reset(defaults: .standard, settings: settings)
+                            welcomeReset = true
+                        }
+                        .disabled(welcomeReset)
+                    } label: {
+                        Text("Reset Welcome (testing)")
+                        Caption(welcomeReset
+                                ? "Done: the welcome opens at the next launch, as on a new install. Your settings are kept."
+                                : "Makes the welcome open at the next launch, as on a new install. Settings are kept. Beta builds only.")
+                    }
+                }
             }
 
             Section {
@@ -346,7 +392,7 @@ private struct AppearanceSettingsView: View {
 
 /// One of the Light / Dark / System choices, drawn as a small window
 /// preview like System Settings › Appearance.
-private struct AppearanceTile: View {
+struct AppearanceTile: View {
     let mode: AppearanceMode
     let isSelected: Bool
     let select: () -> Void
@@ -439,7 +485,7 @@ private struct HomeScreenSettingsView: View {
                         .disabled(AppCommands.openHomeEditor == nil || !settings.isFeatureEnabled(.home))
                 } label: {
                     Text("Widgets and layout")
-                    Caption("Add widgets from the gallery, drag them anywhere, resize from the corner, and pick a look.")
+                    Caption("Add widgets from the gallery, drag them anywhere, resize from the corner, layer them, and pick a look. Changes are a draft with undo and redo until you save; Reset Layout… brings back the FOXNOTCH layout.")
                 }
             } footer: {
                 Caption("Apple's own widgets (WidgetKit) can't be placed in other apps on macOS, so the home screen offers FOXNOTCH widgets for the same things.")
@@ -517,6 +563,21 @@ private struct IslandSettingsView: View {
                     Caption("Click the island to open it.")
                 }
             }
+
+            Section {
+                LabeledContent("Move between views") {
+                    Text("Two-finger swipe, ← →, or the dots")
+                        .foregroundStyle(.secondary)
+                }
+                LabeledContent("Close") {
+                    Text("Move the pointer away, click outside, or Esc")
+                        .foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("Navigation")
+            } footer: {
+                Caption("Swipes follow your scroll direction, like pages in Safari, and stop at the first and last view. Every view is in the island's Apps button; pick any of them as the view it opens on in Personalisation.")
+            }
         }
         .formStyle(.grouped)
     }
@@ -551,49 +612,6 @@ private struct FeatureSettingsView: View {
                 Caption("Switched-off features stop completely and use no resources.")
             }
 
-            Section("Calendar") {
-                Stepper("Look ahead \(settings.calendarDaysAhead) day\(settings.calendarDaysAhead == 1 ? "" : "s")",
-                        value: $settings.calendarDaysAhead, in: 1...14)
-            }
-        }
-        .formStyle(.grouped)
-    }
-}
-
-// MARK: - System events
-
-private struct SystemEventsSettingsView: View {
-    @Bindable var settings: AppSettings
-
-    var body: some View {
-        Form {
-            Section {
-                ForEach(SystemEventKind.allCases) { kind in
-                    Toggle(isOn: Binding(
-                        get: { settings.isSystemEventEnabled(kind) },
-                        set: { settings.setSystemEvent(kind, enabled: $0) }
-                    )) {
-                        Label(kind.title, systemImage: kind.symbolName)
-                    }
-                }
-            } header: {
-                Text("Show in the island")
-            } footer: {
-                Caption("The island briefly shows these changes, then returns to what it was showing. Bluetooth asks for permission the first time. Wi-Fi network names need Location access (Privacy & Permissions).")
-            }
-
-            Section {
-                DetailToggle(title: "Show volume only in FOXNOTCH",
-                             detail: "FOXNOTCH handles the volume keys so the macOS volume indicator doesn't appear. Needs Accessibility.",
-                             isOn: $settings.replaceVolumeIndicator)
-                    .disabled(!settings.isSystemEventEnabled(.volume))
-                DetailToggle(title: "Show brightness only in FOXNOTCH",
-                             detail: "FOXNOTCH handles the brightness keys so the macOS Display indicator doesn't appear. Needs Accessibility.",
-                             isOn: $settings.replaceBrightnessIndicator)
-                    .disabled(!settings.isSystemEventEnabled(.brightness))
-            } header: {
-                Text("Replace macOS indicators")
-            }
         }
         .formStyle(.grouped)
     }
@@ -656,67 +674,10 @@ private struct ShortcutSettingsView: View {
 // MARK: - Permissions
 
 private struct PermissionsSettingsView: View {
-    @State private var calendar = Permissions.calendar
-    @State private var bluetooth = Permissions.bluetooth
-    @State private var accessibility = Permissions.accessibility
-    @State private var location = Permissions.location
-    private let timer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
-
     var body: some View {
         Form {
             Section {
-                PermissionRow(
-                    symbol: "calendar", title: "Calendars",
-                    detail: "Shows your upcoming events. Read on this Mac only.",
-                    status: calendar,
-                    actionTitle: calendar == .notDetermined ? "Allow…" : "Open Settings"
-                ) {
-                    if calendar == .notDetermined {
-                        Task {
-                            _ = await Permissions.requestCalendar()
-                            calendar = Permissions.calendar
-                        }
-                    } else {
-                        Permissions.openCalendarSettings()
-                    }
-                }
-                PermissionRow(
-                    symbol: "speaker.wave.2", title: "Accessibility",
-                    detail: "Only to handle the volume and brightness keys, so they show in the island instead of the macOS indicators. Nothing else is read.",
-                    status: accessibility,
-                    actionTitle: accessibility == .granted ? "Open Settings" : "Allow…"
-                ) {
-                    if accessibility == .granted {
-                        Permissions.openAccessibilitySettings()
-                    } else {
-                        Permissions.requestAccessibility()
-                        Permissions.openAccessibilitySettings()
-                    }
-                }
-                PermissionRow(
-                    symbol: "dot.radiowaves.left.and.right", title: "Bluetooth",
-                    detail: "Shows devices connecting and disconnecting. macOS asks when Bluetooth events are on.",
-                    status: bluetooth,
-                    actionTitle: "Open Settings", action: Permissions.openBluetoothSettings
-                )
-                PermissionRow(
-                    symbol: "wifi", title: "Location (optional)",
-                    detail: "Only so macOS reveals the Wi-Fi network name. FOXNOTCH never uses your location.",
-                    status: location,
-                    actionTitle: location == .notDetermined ? "Allow…" : "Open Settings"
-                ) {
-                    if location == .notDetermined {
-                        Permissions.requestLocation()
-                    } else {
-                        Permissions.openLocationSettings()
-                    }
-                }
-                PermissionRow(
-                    symbol: "music.note", title: "Automation",
-                    detail: "Lets FOXNOTCH get artwork and control playback in Music and Spotify. macOS asks the first time.",
-                    status: nil,
-                    actionTitle: "Open Settings", action: Permissions.openAutomationSettings
-                )
+                PermissionRows()
             } footer: {
                 Text("FOXNOTCH has no account, no analytics and no server. Calendar content never leaves your Mac.")
                     .font(.caption)
@@ -724,6 +685,70 @@ private struct PermissionsSettingsView: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+/// Every permission FOXNOTCH can ask for, with its live status and a
+/// button to grant it or open System Settings. Used by Settings › Privacy
+/// & Permissions and by the welcome.
+struct PermissionRows: View {
+    @State private var calendar = Permissions.calendar
+    @State private var bluetooth = Permissions.bluetooth
+    @State private var accessibility = Permissions.accessibility
+    @State private var location = Permissions.location
+    private let timer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        Group {
+            PermissionRow(
+                symbol: "calendar", title: "Calendars",
+                detail: "Shows your upcoming events. Read on this Mac only.",
+                status: calendar,
+                actionTitle: calendar == .notDetermined ? "Allow…" : "Open Settings"
+            ) {
+                if calendar == .notDetermined {
+                    Task {
+                        _ = await Permissions.requestCalendar()
+                        calendar = Permissions.calendar
+                    }
+                } else {
+                    Permissions.openCalendarSettings()
+                }
+            }
+            PermissionRow(
+                symbol: "speaker.wave.2", title: "Accessibility",
+                detail: "Only to handle the volume and brightness keys, so they show in the island instead of the macOS indicators. Nothing else is read.",
+                status: accessibility,
+                actionTitle: accessibility == .notDetermined ? "Allow…" : "Open Settings"
+            ) {
+                Permissions.requestOrOpenAccessibility()
+                accessibility = Permissions.accessibility
+            }
+            PermissionRow(
+                symbol: "dot.radiowaves.left.and.right", title: "Bluetooth",
+                detail: "Shows devices connecting and disconnecting. macOS asks when Bluetooth events are on.",
+                status: bluetooth,
+                actionTitle: "Open Settings", action: Permissions.openBluetoothSettings
+            )
+            PermissionRow(
+                symbol: "wifi", title: "Location (optional)",
+                detail: "Only so macOS reveals the Wi-Fi network name. FOXNOTCH never uses your location.",
+                status: location,
+                actionTitle: location == .notDetermined ? "Allow…" : "Open Settings"
+            ) {
+                if location == .notDetermined {
+                    Permissions.requestLocation()
+                } else {
+                    Permissions.openLocationSettings()
+                }
+            }
+            PermissionRow(
+                symbol: "music.note", title: "Automation",
+                detail: "Lets FOXNOTCH get artwork and control playback in Music and Spotify. macOS asks the first time.",
+                status: nil,
+                actionTitle: "Open Settings", action: Permissions.openAutomationSettings
+            )
+        }
         .onReceive(timer) { _ in
             calendar = Permissions.calendar
             bluetooth = Permissions.bluetooth
@@ -733,7 +758,16 @@ private struct PermissionsSettingsView: View {
     }
 }
 
-private struct PermissionRow: View {
+struct PermissionRow: View {
+    /// Allowed green, not allowed orange, not asked yet grey.
+    static func color(_ status: Permissions.Status) -> Color {
+        switch status {
+        case .granted: .green
+        case .denied, .limited: .orange
+        case .notDetermined: .secondary
+        }
+    }
+
     let symbol: String
     let title: String
     let detail: String
@@ -755,8 +789,8 @@ private struct PermissionRow: View {
                             .font(.caption)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 1)
-                            .background(Capsule().fill(status == .granted ? Color.green.opacity(0.2) : Color.orange.opacity(0.2)))
-                            .foregroundStyle(status == .granted ? .green : .orange)
+                            .background(Capsule().fill(Self.color(status).opacity(0.2)))
+                            .foregroundStyle(Self.color(status))
                     }
                 }
                 Text(detail)
@@ -797,6 +831,8 @@ private struct AboutSettingsView: View {
             if let repo = updates.repository, let url = URL(string: "https://github.com/\(repo)") {
                 Link("github.com/\(repo)", destination: url)
             }
+            Button("Show Welcome…") { AppCommands.openOnboarding() }
+                .buttonStyle(.link)
             Text("Free and open source under the MIT License.")
                 .font(.caption)
                 .foregroundStyle(.secondary)

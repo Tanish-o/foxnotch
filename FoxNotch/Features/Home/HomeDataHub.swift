@@ -80,6 +80,11 @@ final class HomeDataHub {
 
     init(sources: HomeSources) {
         self.sources = sources
+        // Low Power Mode: half as many readings. Nobody can see the island
+        // (displays asleep, screen saver, Mac locked): none at all.
+        observeChanges({ EnergyMonitor.shared.intervalScale * (EnergyMonitor.shared.animationsRunning ? 1 : -1) }) { [weak self] _ in
+            self?.reschedule(force: true)
+        }
     }
 
     /// Registers (or replaces) what one visible view needs.
@@ -102,10 +107,13 @@ final class HomeDataHub {
         reschedule()
     }
 
-    private func reschedule() {
-        let needs = demands.values.reduce(into: Set<HomeDataNeed>()) { $0.formUnion($1.needs) }
-        let interval = demands.values.map(\.interval).min() ?? 0
-        guard needs != activeNeeds || interval != activeInterval else { return }
+    private func reschedule(force: Bool = false) {
+        let energy = EnergyMonitor.shared
+        let needs = energy.animationsRunning
+            ? demands.values.reduce(into: Set<HomeDataNeed>()) { $0.formUnion($1.needs) }
+            : []
+        let interval = (demands.values.map(\.interval).min() ?? 0) * energy.intervalScale
+        guard force || needs != activeNeeds || interval != activeInterval else { return }
         activeNeeds = needs
         activeInterval = interval
         timer?.cancel()
@@ -136,17 +144,19 @@ final class HomeDataHub {
         if !force { inFlight = false }
         // A reading that arrives after everyone stopped looking is dropped.
         guard timer != nil || force else { return }
-        if needs.contains(.cpu) { cpu = reading.cpu; cpuHistory.append(reading.cpu?.total) }
-        if needs.contains(.gpu) { gpu = reading.gpu; gpuHistory.append(reading.gpu?.device) }
-        if needs.contains(.memory) { memory = reading.memory; memoryHistory.append(reading.memory?.usedFraction) }
-        if needs.contains(.thermal) { thermal = reading.thermal }
-        if needs.contains(.power) { power = reading.power }
+        // A value is assigned only when it changed: every assignment to an
+        // observed property redraws the views reading it, even if equal.
+        if needs.contains(.cpu) { if cpu != reading.cpu { cpu = reading.cpu }; cpuHistory.append(reading.cpu?.total) }
+        if needs.contains(.gpu) { if gpu != reading.gpu { gpu = reading.gpu }; gpuHistory.append(reading.gpu?.device) }
+        if needs.contains(.memory) { if memory != reading.memory { memory = reading.memory }; memoryHistory.append(reading.memory?.usedFraction) }
+        if needs.contains(.thermal), thermal != reading.thermal { thermal = reading.thermal }
+        if needs.contains(.power), power != reading.power { power = reading.power }
         if needs.contains(.network) {
-            network = reading.network
+            if network != reading.network { network = reading.network }
             downloadHistory.append(reading.network?.downloadRate)
             uploadHistory.append(reading.network?.uploadRate)
         }
-        if needs.contains(.storage), let storage = reading.storage { self.storage = storage }
+        if needs.contains(.storage), let storage = reading.storage, storage != self.storage { self.storage = storage }
         if !measured.isSuperset(of: needs.subtracting([.storage])) {
             measured.formUnion(needs.subtracting([.storage]))
         }

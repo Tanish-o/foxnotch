@@ -45,8 +45,31 @@ enum Permissions {
 
     // MARK: Accessibility (handling the volume keys)
 
+    /// macOS can't tell "not asked" from "said no" for Accessibility, so
+    /// once FOXNOTCH has asked (or the user has been through the welcome's
+    /// permission step) a missing grant reads as not allowed.
     static var accessibility: Status {
-        AXIsProcessTrusted() ? .granted : .notDetermined
+        if AXIsProcessTrusted() { return .granted }
+        return UserDefaults.standard.bool(forKey: accessibilityAskedKey) ? .denied : .notDetermined
+    }
+
+    static let accessibilityAskedKey = "askedAccessibilityForVolumeKeys"
+
+    /// While the welcome is open no permission prompt appears on its own:
+    /// the welcome explains each permission first and asks only when the
+    /// user presses its button.
+    static var defersAutomaticPrompts = false
+
+    /// The Accessibility button: shows macOS's prompt the first time only;
+    /// after that (asked, or said no) it opens System Settings instead, so
+    /// the user is never prompted again and again.
+    static func requestOrOpenAccessibility() {
+        if AXIsProcessTrusted() || UserDefaults.standard.bool(forKey: accessibilityAskedKey) {
+            openAccessibilitySettings()
+        } else {
+            UserDefaults.standard.set(true, forKey: accessibilityAskedKey)
+            requestAccessibility()
+        }
     }
 
     /// Shows macOS's Accessibility prompt.
@@ -57,9 +80,9 @@ enum Permissions {
 
     /// Prompts at most once per install; afterwards the Settings button does.
     static func requestAccessibilityOnce() {
-        let key = "askedAccessibilityForVolumeKeys"
-        guard !AXIsProcessTrusted(), !UserDefaults.standard.bool(forKey: key) else { return }
-        UserDefaults.standard.set(true, forKey: key)
+        guard !defersAutomaticPrompts, !AXIsProcessTrusted(),
+              !UserDefaults.standard.bool(forKey: accessibilityAskedKey) else { return }
+        UserDefaults.standard.set(true, forKey: accessibilityAskedKey)
         requestAccessibility()
     }
 

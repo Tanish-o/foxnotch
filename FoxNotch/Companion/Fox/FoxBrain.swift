@@ -159,12 +159,16 @@ final class FoxBrain {
 /// while it moves, 15 fps while calm, 6 fps asleep.
 struct FoxTimelineSchedule: TimelineSchedule {
     let brain: FoxBrain
+    /// Stretches every frame interval: 1 normally, 2 while saving energy
+    /// (Low Power Mode), never below 4 fps.
+    var slowdown: Double = 1
 
     func entries(from startDate: Date, mode: TimelineScheduleMode) -> AnyIterator<Date> {
         var next = startDate
+        let slowdown = slowdown
         return AnyIterator {
             let date = next
-            let interval = mode == .lowFrequency ? 1.0 : brain.frameInterval
+            let interval = mode == .lowFrequency ? 1.0 : min(brain.frameInterval * slowdown, max(brain.frameInterval, 0.25))
             next = date.addingTimeInterval(interval)
             return date
         }

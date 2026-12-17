@@ -2,9 +2,17 @@ import AppKit
 import SwiftUI
 
 /// A borderless, transparent, non-activating panel that sits above the menu
-/// bar on every Space, including over full-screen apps. It never takes focus
-/// from the app you are using.
+/// bar on every Space, including over full-screen apps. It never activates
+/// FOXNOTCH. It takes keyboard focus only while the island is open *and*
+/// the user asked for it (clicked inside the island or opened it with its
+/// shortcut), for the arrow keys and Escape; hovering never takes focus,
+/// and focus goes back to the app you were using when the island closes.
 final class IslandPanel: NSPanel {
+    /// Set while the island is open; otherwise the panel can't become key.
+    var allowsKeyFocus = false
+    /// Keys nothing inside the island handled. Returns true if used.
+    var onKey: ((NSEvent) -> Bool)?
+
     init(contentRect: CGRect) {
         super.init(
             contentRect: contentRect,
@@ -35,8 +43,23 @@ final class IslandPanel: NSPanel {
         // colours resolve from it.
     }
 
-    override var canBecomeKey: Bool { false }
+    override var canBecomeKey: Bool { allowsKeyFocus }
     override var canBecomeMain: Bool { false }
+
+    override func sendEvent(_ event: NSEvent) {
+        // A click inside the open island means "I'm using the island": take
+        // keyboard focus (without activating FOXNOTCH) so the arrow keys work.
+        if event.type == .leftMouseDown, allowsKeyFocus, !isKeyWindow {
+            makeKey()
+        }
+        super.sendEvent(event)
+    }
+
+    /// Reached only by keys no view inside the island handled.
+    override func keyDown(with event: NSEvent) {
+        if onKey?(event) == true { return }
+        super.keyDown(with: event)
+    }
 
     /// Borderless windows are normally kept below the menu bar; the island
     /// must be allowed to sit at the very top of the screen.

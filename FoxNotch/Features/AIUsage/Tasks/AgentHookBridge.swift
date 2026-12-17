@@ -5,9 +5,9 @@ import Foundation
 ///
 /// The agent passes the hook's JSON on stdin. This reads only the event
 /// name, the session id, the first line of a submitted prompt (shortened,
-/// and only if the user allows it), a notification type and a failure
-/// reason. It never reads transcripts, tool input/output or responses. The
-/// event goes to the running app through a private file (owner-only, in
+/// and only if the user allows it), a notification type, a failure reason,
+/// the working folder's name and the name of a tool just used. It never
+/// reads transcripts, tool input/output or responses. The event goes to the running app through a private file (owner-only, in
 /// Application Support) plus a content-free distributed notification, then
 /// the command exits at once with no output (Gemini CLI: `{}`), so it never
 /// changes what the agent does.
@@ -71,7 +71,11 @@ enum AgentHookBridge {
         if kind == .started, showSummaries, let prompt = json["prompt"] as? String {
             summary = shorten(prompt)
         }
-        return AgentHookEvent(agent: agent, session: session, kind: kind, summary: summary, detail: detail, time: Date())
+        // The folder's name only, and the tool's name only (never its input).
+        let project = AgentLogValue.projectName(json["cwd"] as? String)
+        let tool = kind == .heartbeat ? json["tool_name"] as? String : nil
+        return AgentHookEvent(agent: agent, session: session, kind: kind, summary: summary, detail: detail, time: Date(),
+                              project: project.isEmpty ? nil : project, activity: tool)
     }
 
     private static var showSummaries: Bool {
@@ -79,12 +83,8 @@ enum AgentHookBridge {
         UserDefaults.standard.object(forKey: showSummariesKey) as? Bool ?? true
     }
 
-    /// First non-empty line, whitespace collapsed, at most 70 characters.
     static func shorten(_ prompt: String) -> String? {
-        guard let line = prompt.split(whereSeparator: \.isNewline).lazy
-            .map({ $0.split(whereSeparator: \.isWhitespace).joined(separator: " ") })
-            .first(where: { !$0.isEmpty }) else { return nil }
-        return line.count > 70 ? String(line.prefix(69)) + "…" : line
+        AgentTaskText.shorten(prompt)
     }
 
     private static var countsURL: URL {
