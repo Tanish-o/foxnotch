@@ -151,6 +151,68 @@ struct WidgetCell: View {
             .background { WidgetChrome(theme: theme, shape: shape) }
             // Content never spills outside its widget.
             .clipShape(shape)
+            .overlay { if theme.widgetStyle == .glass { LiquidGlassEdge(theme: theme, shape: shape) } }
+            .modifier(GlassColorScheme(theme: theme))
+    }
+}
+
+/// Liquid Glass widgets can be forced light or dark (text, icons and the
+/// glass itself follow); System leaves them to their surroundings.
+struct GlassColorScheme: ViewModifier {
+    let theme: HomeTheme
+    func body(content: Content) -> some View {
+        if theme.widgetStyle == .glass, let scheme = theme.glassAppearance.colorScheme {
+            content.environment(\.colorScheme, scheme)
+        } else {
+            content
+        }
+    }
+}
+
+/// The glass's body: a blur of what's behind, a tint and a soft
+/// reflection, tuned for each appearance so text stays readable.
+private struct LiquidGlassFill<S: InsettableShape>: View {
+    let theme: HomeTheme
+    let shape: S
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let dark = scheme == .dark
+        ZStack {
+            shape.fill(dark ? Material.ultraThinMaterial : Material.regularMaterial)
+            // Tint: smoky in dark, milky in light; the opacity slider adds to it.
+            shape.fill(dark ? Color.white.opacity(theme.widgetOpacity)
+                            : Color.white.opacity(min(0.85, 0.45 + theme.widgetOpacity)))
+            // A whisper of the accent so the glass belongs to the theme.
+            shape.fill(theme.accent.color.opacity(dark ? 0.06 : 0.05))
+            // Reflection: light falling on the top of the glass.
+            shape.fill(LinearGradient(
+                colors: [Color.white.opacity(dark ? 0.14 : 0.55), Color.white.opacity(0)],
+                startPoint: .top, endPoint: .center
+            ))
+        }
+    }
+}
+
+/// The glass's rim: bright at the top where light catches it, fading to a
+/// touch of the accent at the bottom.
+private struct LiquidGlassEdge<S: InsettableShape>: View {
+    let theme: HomeTheme
+    let shape: S
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let dark = scheme == .dark
+        shape.strokeBorder(
+            LinearGradient(
+                colors: dark
+                    ? [Color.white.opacity(0.28), Color.white.opacity(0.06), theme.accent.color.opacity(0.35)]
+                    : [Color.white.opacity(0.95), Color.black.opacity(0.06), theme.accent.color.opacity(0.35)],
+                startPoint: .top, endPoint: .bottom
+            ),
+            lineWidth: 0.8
+        )
+        .allowsHitTesting(false)
     }
 }
 
@@ -161,8 +223,7 @@ struct WidgetChrome<S: InsettableShape>: View {
     var body: some View {
         switch theme.widgetStyle {
         case .glass:
-            shape.fill(Theme.primaryText.opacity(theme.widgetOpacity))
-                .overlay(shape.strokeBorder(Theme.hairline, lineWidth: 0.7))
+            LiquidGlassFill(theme: theme, shape: shape)
         case .solid:
             shape.fill(theme.accent.color.opacity(theme.widgetOpacity))
         case .outline:
@@ -218,12 +279,14 @@ struct HomeBackground: View {
 private struct AmbientLight: View {
     let color: Color
     let intensity: Double
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         // A slow drift: 6 redraws a second, 3 in Low Power Mode, none while
-        // nobody can see it.
+        // nobody can see it; a still glow with Reduce Motion.
         let energy = EnergyMonitor.shared
-        TimelineView(AmbientSchedule(interval: energy.isSaving ? 1.0 / 3 : 1.0 / 6, paused: !energy.animationsRunning)) { timeline in
+        TimelineView(AmbientSchedule(interval: energy.isSaving ? 1.0 / 3 : 1.0 / 6,
+                                     paused: !energy.animationsRunning || reduceMotion)) { timeline in
             Canvas { context, size in
                 let t = timeline.date.timeIntervalSinceReferenceDate
                 for (index, speed) in [0.07, 0.05].enumerated() {

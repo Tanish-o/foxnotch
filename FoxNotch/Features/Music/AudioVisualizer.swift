@@ -17,12 +17,15 @@ struct AudioVisualizer: View {
     var barCount: Int = 4
     var barWidth: CGFloat = 3
     var spacing: CGFloat = 2
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         // Half the frame rate in Low Power Mode; stopped while nobody can
-        // see it (displays asleep, screen saver, Mac locked).
+        // see it (displays asleep, screen saver, Mac locked). With Reduce
+        // Motion the bars hold still (raised while playing, resting when not).
         let energy = EnergyMonitor.shared
-        TimelineView(.animation(minimumInterval: 1.0 / energy.frameRate(30), paused: !isPlaying || !energy.animationsRunning)) { context in
+        TimelineView(.animation(minimumInterval: 1.0 / energy.frameRate(30),
+                                paused: !isPlaying || !energy.animationsRunning || reduceMotion)) { context in
             AudioVisualizerBars(
                 time: context.date.timeIntervalSinceReferenceDate,
                 level: isPlaying ? 1 : 0,

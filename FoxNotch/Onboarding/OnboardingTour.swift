@@ -68,7 +68,7 @@ enum TourItem: Int, CaseIterable, Identifiable {
         case .music: "Not supported: YouTube Music and media in browsers. macOS has no public way for one app to read another's playback."
         case .calendar: "Needs Calendar access (next step). Without it, the island says so instead of showing anything."
         case .systemStats: "Unavailable: CPU/GPU temperature and fan speed (no public API). macOS's thermal state is shown instead."
-        case .aiAgents: "Task monitoring is opt-in (Settings › AI & Activities › Connect). Usage appears only where the agent reports it."
+        case .aiAgents: "Task monitoring is opt-in (Settings › AI Agents › Connect). Usage appears only where the agent reports it."
         case .home: "Apple's own widgets can't be placed in other apps, so these are FOXNOTCH widgets."
         case .island, .events: nil
         }

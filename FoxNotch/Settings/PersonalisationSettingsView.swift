@@ -184,3 +184,48 @@ struct StartViewTile: View {
         .accessibilityHidden(true)
     }
 }
+
+/// Settings › Dashboard: the order of the island's views (Apps tiles,
+/// header buttons, swiping), with Restore Default Layout.
+struct ViewOrderSection: View {
+    @Bindable var settings: AppSettings
+    let registry: FeatureRegistry
+
+    var body: some View {
+        Section {
+            ForEach(registry.ordered, id: \.id) { feature in
+                let isOn = settings.isFeatureEnabled(feature.id)
+                HStack(spacing: 10) {
+                    Image(systemName: "line.3.horizontal")
+                        .foregroundStyle(.tertiary)
+                    Image(systemName: feature.symbolName)
+                        .foregroundStyle(Theme.purple)
+                        .frame(width: 20)
+                    Text(feature.title)
+                    Spacer()
+                    if !isOn {
+                        Text("Off").foregroundStyle(.secondary)
+                    }
+                }
+                .opacity(isOn ? 1 : 0.55)
+                .accessibilityElement(children: .combine)
+            }
+            .onMove { from, to in
+                var ids = registry.ordered.map(\.id.rawValue)
+                ids.move(fromOffsets: from, toOffset: to)
+                withAnimation(.smooth(duration: 0.24)) { settings.featureOrder = ids }
+            }
+            HStack {
+                Spacer()
+                Button("Restore Default Layout") {
+                    withAnimation(.smooth(duration: 0.24)) { settings.resetFeatureOrder() }
+                }
+                .disabled(settings.featureOrder.isEmpty)
+            }
+        } header: {
+            Text("Order of Views")
+        } footer: {
+            Caption("Drag to reorder. This is the order of the tiles in the island's Apps, the header buttons and swiping between views. You can also drag tiles in Apps directly. Restore Default Layout puts them back in FOXNOTCH's order.")
+        }
+    }
+}

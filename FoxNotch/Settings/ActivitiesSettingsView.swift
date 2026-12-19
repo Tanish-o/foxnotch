@@ -1,20 +1,29 @@
 import AppKit
 import SwiftUI
 
-/// Settings › Activities: AI usage, live sports, transfers, and what's
+/// Settings › Live Activities (activity stack, Focus timer, live sports,
+/// transfers, iPhone) and Settings › AI Agents (usage and tasks). And what's
 /// possible for iPhone Live Activities. Keys go straight to the Keychain.
 struct ActivitiesSettingsView: View {
+    /// Settings › Live Activities or Settings › AI Agents.
+    enum Part { case liveActivities, aiAgents }
+
     @Bindable var settings: AppSettings
+    var part: Part = .liveActivities
     let secrets = SecretStore.shared
 
     var body: some View {
         Form {
-            ActivityStackSettingsSection(settings: settings)
-            aiSection
-            AgentTasksSection(settings: settings)
-            sportsSection
-            transfersSection
-            phoneSection
+            switch part {
+            case .liveActivities:
+                ActivityStackSettingsSection(settings: settings)
+                sportsSection
+                transfersSection
+                phoneSection
+            case .aiAgents:
+                aiSection
+                AgentTasksSection(settings: settings)
+            }
         }
         .formStyle(.grouped)
     }

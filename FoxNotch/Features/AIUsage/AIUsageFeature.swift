@@ -132,11 +132,13 @@ final class AIUsageFeature: IslandFeature {
     let summary = "AI agents on this Mac: what they're working on (via their hooks, once connected) and the usage each reports, plus optional API-key providers."
 
     /// Provider cards, plus a row per running or recent agent task.
-    /// Taller while token history is shown, so the cards' details fit.
+    /// One or two rows of compact tiles; taller while a provider is open
+    /// (more with token history, so its details fit).
     var expandedContentHeight: CGFloat {
         let history: CGFloat = agents.cards.contains { $0.history != nil } ? 56 : 0
         let panel: CGFloat = tasks.tasks.isEmpty ? 0 : AIAgentTaskPanel.height(taskCount: tasks.tasks.count) + 6
-        return 172 + history + panel
+        let count = agents.cards.count + service.configuredProviders.count
+        return AIProviderGrid<EmptyView, EmptyView>.height(count: count, expanded: agents.expandedCardID != nil, history: history) + panel
     }
 
     let service = AIUsageService()
@@ -249,6 +251,8 @@ final class AIUsageFeature: IslandFeature {
     }
 
     func didBecomeVisible() {
+        // Opening AI Agents always starts on the overview of every provider.
+        agents.expandedCardID = nil
         service.refreshIfStale()
         agents.sectionOpened()
         tasks.refreshConnections()

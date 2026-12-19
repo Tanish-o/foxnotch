@@ -280,7 +280,10 @@ struct FoxWidget: View {
     var body: some View {
         let sleepy = context.bool("sleepy")
         Group {
-            if sleepy {
+            if !EnergyMonitor.shared.animationsRunning {
+                // Nobody can see it: one still frame, no timer.
+                canvas(at: Date(), sleepy: sleepy)
+            } else if sleepy {
                 TimelineView(.periodic(from: .now, by: 1)) { timeline in canvas(at: timeline.date, sleepy: true) }
             } else {
                 TimelineView(FoxBlinkSchedule()) { timeline in canvas(at: timeline.date, sleepy: false) }

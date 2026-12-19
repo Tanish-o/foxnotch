@@ -354,3 +354,44 @@ Checked against real files and the real tools in the cloud container (Claude Cod
 - **Cursor:** `~/.cursor/projects/<slug>/agent-transcripts/…jsonl`, `role` lines and `{"type":"turn_ended","status":…}` (as vorssaint-utils documents). **Unverified**; the folder's slug isn't turned back into a name (ambiguous).
 - **FSEvents:** `kFSEventStreamCreateFlagFileEvents` gives per-file paths. Appends can be delayed, so a 3-second check runs while a turn is open (stat only, reading just the new bytes). Dropped events (`MustScanSubDirs`, `UserDropped`, `KernelDropped`) trigger a full look at recent logs.
 - **Gemini CLI** chats have no turn-end marker, so Gemini tasks come from its hooks only.
+
+## Focus timer: keeping time (2026-12-18)
+
+- **Wall clock, not ticks:** a session stores `elapsedBeforePause` and `resumedAt`; the time left is computed from `Date()`. Nothing counts seconds in the model.
+- **The end:** a one-shot `DispatchSource.makeTimerSource` scheduled with `wallDeadline:` (wall-clock time, which keeps counting through system sleep, unlike `deadline:`, which follows uptime), leeway 250 ms. `NSWorkspace.didWakeNotification` also checks for an end that passed during sleep.
+- **Views:** `TimelineView(.periodic(from:by: 1))` anchored to whole seconds before the end, so the displayed second changes exactly on time; only while running and `EnergyMonitor.animationsRunning`.
+- **macOS notification:** `UNUserNotificationCenter` (public), the same authorization as the AI task notification; FOXNOTCH posts only its own (D8 unchanged).
+
+## SwiftUI: scope animations that must not move geometry (2026-12-19)
+
+- `.animation(_:value:)` animates every animatable change in its subtree during any transaction where `value` changed, including `.frame` sizes and shape radii, and it overrides an outer `.animation`.
+- In beta.20 the island glow had `.animation(.easeInOut(duration: 0.9), value: mood)`. The mood changes in the same transaction as the island's layout (expanded → idle), so on collapse and dismissal the blurred glow (blur 26) shrank over 0.9 s while the island sprang shut. The lagging wide purple layer lit the menu bar and the top of the screen.
+- beta.23: the scoped colour and opacity animations now use the island's own `controller.animation` (spring, Reduce Motion aware) instead of a fixed 0.9 s ease. The glow therefore responds in the same transaction as the island and finishes with it. A separate, slower clock had made it feel delayed and let it outlast a collapse. The end of breathing uses the island animation too.
+- The fix uses `animation(_:body:)` (macOS 14+), which scopes the animation to the colour and opacity modifiers inside the block. Frame and radii now follow only the island's own animation, so the glow stays exactly as wide as the island at every frame.
+
+## FOX Companion signals (2026-12-18)
+
+- **Mac idle time:** `CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)` returns seconds since the last input of any kind. It needs no Input Monitoring or Accessibility permission and installs no event tap. It is read every 20 s on CoarseClock, never per frame.
+- **Charging at launch:** `IOPSCopyPowerSourcesInfo` with `IOPSGetProvidingPowerSourceType` (equal to `kIOPMACPowerKey`) is read once. After that, the existing charger events keep the state current.
+- **AI agents:** the fox reads `IslandController.liveActivities` for the `.aiTasks` indicator and its state (active or completed). No feature types are involved.
+
+## Focus distraction control (2026-12-18)
+
+- **Other apps:** `NSRunningApplication.hide()` returns whether the request was sent (not that the app is hidden), so FOXNOTCH says "hidden" only after it returns true. It needs no permission; the app is not sandboxed. Hidden apps keep running and still post notifications.
+- **Watching:** a single `NSWorkspace.didActivateApplicationNotification` observer runs only while a focus session is guarded (paused included). There is no polling.
+- **Silencing notifications:** there is no public API to turn macOS Focus/Do Not Disturb on, or to read or block other apps' notifications. The supported route is the Shortcuts "Set Focus" action, run with `/usr/bin/shortcuts run <name>`; `shortcuts list` fills the pickers. Allowed people (calls, messages) and apps are configured in that macOS Focus, in System Settings › Focus (`x-apple.systempreferences:com.apple.Focus-Settings.extension`).
+- **Not possible:** blocking websites in other browsers (that would need a browser extension, a Network Extension content filter or editing `/etc/hosts`, all out of scope), and minimizing other apps' windows without Accessibility. FOXNOTCH hides apps instead.
+
+## Full-screen break overlay (2026-12-18)
+
+- **Covering the screen:** use a borderless `NSWindow` per `NSScreen`, at level `.screenSaver` (above the island panel's main menu + 3). Set `collectionBehavior` to `[.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]` so it also covers full-screen apps' spaces. Override `canBecomeKey` so Esc reaches it (`keyboardShortcut(.cancelAction)`).
+- **Blur:** use `NSVisualEffectView` with `blendingMode = .behindWindow`, material `.fullScreenUI`, dark appearance, and a black 38% dim above it in SwiftUI. This is the system's live blur of what lies behind; no screen capture is involved (so no Screen Recording permission is needed).
+- **Blocking:** the windows swallow the clicks. `NSApp.presentationOptions = [.hideDock, .hideMenuBar, .disableProcessSwitching, .disableHideApplication]` is a valid combination: `disableProcessSwitching` needs `hideDock` or `autoHideDock`, and invalid combinations raise an exception. These options only apply while FOXNOTCH is the active app, so it calls `NSApp.activate()` first and restores the previous options on hide. Force Quit (⌥⌘⎋) stays available on purpose.
+- **Displays:** `NSApplication.didChangeScreenParametersNotification` rebuilds one window per current screen without fading. The countdown reads the same wall-clock session, so nothing resets.
+- **Not verified yet:** two behaviours need checking on a Mac. One is whether an LSUIElement (accessory) app's `presentationOptions` hide the menu bar on every display. The other is whether behind-window blur works in every Space.
+
+## Reordering the Apps tiles (2026-12-18)
+
+- Drag and drop uses a SwiftUI `DragGesture` added with `simultaneousGesture` to each tile's `Button`, not `onDrag`/`onDrop`: NSItemProvider drag sessions are a poor fit for a non-activating panel and give no control over the live layout.
+- Slots are computed from the grid's fixed tile size, so no geometry readers are needed. If the island's tile size changes, `AppsLauncherGrid.tileSize`/`spacing` must follow.
+- macOS may deliver the button's mouse-up action after a drag ends over the tile. The grid ignores a click while a drag is active or within 0.3 s after one. If this proves unreliable on the Mac, the fallback is replacing the Button with `DragGesture.exclusively(before: TapGesture())`.

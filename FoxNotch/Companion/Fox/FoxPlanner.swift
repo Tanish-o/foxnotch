@@ -18,20 +18,35 @@ final class FoxPlanner {
     /// What the planner remembers between decisions.
     private var wasMusicPlaying = false
     private var calmSince = Date()
-    private var sleepAfter = FoxPlanner.randomSleepDelay()
+    /// Where in the idle style's nap range this nap falls (0...1).
+    private var napFraction = Double.random(in: 0...1)
 
     /// The situation the current behaviour was chosen for. When it changes,
     /// the brain asks for a new plan straight away.
     enum Situation: Equatable {
         case makeRoom
         case music
+        /// An AI agent is working: sit beside the island and watch.
+        case working
+        /// Nobody at the Mac: curl up.
+        case away
         case calm
     }
 
     func situation(for world: FoxWorld) -> Situation {
         if world.island == .expanded { return .makeRoom }
         if world.isMusicPlaying { return .music }
+        if world.isAgentWorking { return .working }
+        if world.isMacAway { return .away }
         return .calm
+    }
+
+    /// Quiet seconds before a nap (nil: stays awake). Charging makes it
+    /// cosier, so a little sooner.
+    private func sleepAfter(_ world: FoxWorld) -> TimeInterval? {
+        guard let range = world.idleStyle.napDelay else { return nil }
+        let delay = range.lowerBound + (range.upperBound - range.lowerBound) * napFraction
+        return world.isCharging ? delay * 0.7 : delay
     }
 
     func next(fox: FoxBody, world: FoxWorld, now: Date) -> FoxBehaviour {
@@ -63,6 +78,21 @@ final class FoxPlanner {
             steps.append(FoxDance())
             return FoxSequence("music", steps)
 
+        case .working:
+            calmSince = now
+            let spot = world.besideIsland(side: side, extra: 4)
+            if abs(x - spot) > 2 || !world.isClear(x) {
+                return FoxSequence("watchWork", [
+                    FoxWalk(name: "goWatch", speed: 60) { $0.besideIsland(side: side, extra: 4) },
+                    FoxWatchWork(),
+                ])
+            }
+            return FoxWatchWork()
+
+        case .away:
+            let bed = world.besideIsland(side: side, extra: 6)
+            return FoxSequence("away", [FoxWalk(to: bed), FoxSleep()])
+
         case .calm:
             if wasMusicPlaying {
                 // Groove fades out, then normal life resumes.
@@ -74,7 +104,7 @@ final class FoxPlanner {
             if !world.isClear(x) || x < FoxWorld.minimumX {
                 return FoxWalk(speed: 60) { $0.besideIsland(side: side) }
             }
-            if now.timeIntervalSince(calmSince) > sleepAfter {
+            if let sleepAfter = sleepAfter(world), now.timeIntervalSince(calmSince) > sleepAfter {
                 let bed = world.besideIsland(side: side, extra: 6)
                 return FoxSequence("goToSleep", [FoxWalk(to: bed), FoxSleep()])
             }
@@ -85,27 +115,54 @@ final class FoxPlanner {
     /// Called when something wakes the fox up (music, the island opening).
     func noteActivity(at now: Date) {
         calmSince = now
-        sleepAfter = Self.randomSleepDelay()
+        napFraction = .random(in: 0...1)
     }
 
     private func roam(side: CGFloat, fox: FoxBody, world: FoxWorld) -> FoxBehaviour {
         let roll = Double.random(in: 0..<1)
-        switch roll {
-        case ..<0.40:
+        if world.isFocusing {
+            // Focus session: quiet company, no wandering about (and the
+            // calm frame rate).
+            return roll < 0.75 ? FoxSit(duration: .random(in: 15...30)) : FoxIdle(duration: .random(in: 3...6))
+        }
+        let odds = RoamOdds(world)
+        // Rests last longer when calm or charging.
+        let rest = (world.intensity == .calm ? 1.5 : 1) * (world.isCharging ? 1.4 : 1)
+        if roll < odds.walk {
             // Wander (always on the right of the notch).
             return FoxWalk(to: world.randomRoamSpot(side: side))
-        case ..<0.60:
-            return FoxSit(duration: .random(in: 5...12))
-        case ..<0.75:
+        }
+        if roll < odds.walk + odds.hop { return FoxExcited() }
+        let rest1 = odds.walk + odds.hop
+        switch (roll - rest1) / max(0.001, 1 - rest1) {
+        case ..<0.36:
+            return FoxSit(duration: .random(in: 5...12) * rest)
+        case ..<0.62:
             return FoxLookAround()
-        case ..<0.82:
+        case ..<0.74:
             return FoxTurn()
         default:
-            return FoxIdle(duration: .random(in: 1.5...4.5))
+            return FoxIdle(duration: .random(in: 1.5...4.5) * rest)
         }
     }
 
-    private static func randomSleepDelay() -> TimeInterval {
-        .random(in: 75...130)
+    /// How often the fox wanders and hops, by personality and intensity.
+    struct RoamOdds {
+        var walk: Double
+        var hop: Double
+
+        init(_ world: FoxWorld) {
+            switch world.personality {
+            case .shy: walk = 0.15; hop = 0
+            case .balanced: walk = 0.40; hop = 0
+            case .playful: walk = 0.52; hop = 0.06
+            }
+            switch world.intensity {
+            case .calm: walk *= 0.6; hop = 0
+            case .normal: break
+            case .lively: walk = min(0.7, walk * 1.25); hop += 0.03
+            }
+            if world.isCharging { walk *= 0.6 }
+        }
     }
 }

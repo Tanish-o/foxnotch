@@ -343,6 +343,16 @@ private struct AppearanceInspector: View {
                 }
                 .pickerStyle(.segmented).labelsHidden().frame(width: 280)
             }
+            if theme.widgetStyle == .glass {
+                Row(title: "Glass appearance") {
+                    Picker("", selection: bind(\.glassAppearance)) {
+                        ForEach(GlassAppearance.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented).labelsHidden().frame(width: 200)
+                    Text(theme.glassAppearance == .system ? "Follows the island" : "Text and icons adapt")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
             Row(title: "Widget opacity") { Slider(value: bind(\.widgetOpacity), in: 0...0.4).frame(width: 200) }
             Row(title: "Corner radius") {
                 Slider(value: bind(\.cornerRadius), in: 0...24, step: 1).frame(width: 200)

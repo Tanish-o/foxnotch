@@ -17,7 +17,7 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
     case general, appearance, personalisation, island
     case homeScreen, music, calendar, systemPerformance, activities, fox
     case notifications, features, shortcuts, accessibility, permissions
-    case about
+    case about, aiAgents, focus
 
     var id: String { rawValue }
 
@@ -26,19 +26,21 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         case .general: "General"
         case .appearance: "Appearance"
         case .personalisation: "Personalisation"
-        case .homeScreen: "Home & Widgets"
+        case .homeScreen: "Dashboard"
         case .music: "Music"
         case .calendar: "Calendar"
-        case .systemPerformance: "System Performance"
+        case .systemPerformance: "System & Performance"
         case .fox: "FOX Companion"
-        case .island: "Island"
-        case .features: "Features"
+        case .island: "Dynamic Island"
+        case .features: "Views & Features"
         case .notifications: "Notifications"
-        case .activities: "AI & Activities"
+        case .activities: "Live Activities"
         case .accessibility: "Accessibility"
         case .shortcuts: "Keyboard Shortcuts"
         case .permissions: "Privacy & Permissions"
-        case .about: "About FOXNOTCH"
+        case .about: "About & Updates"
+        case .aiAgents: "AI Agents"
+        case .focus: "Focus"
         }
     }
 
@@ -60,6 +62,8 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         case .shortcuts: "keyboard.fill"
         case .permissions: "hand.raised.fill"
         case .about: "info"
+        case .aiAgents: "brain"
+        case .focus: "timer"
         }
     }
 
@@ -82,16 +86,51 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         case .shortcuts: .gray
         case .permissions: .blue
         case .about: .gray
+        case .aiAgents: Theme.purpleDeep
+        case .focus: .indigo
         }
     }
 
-    /// Sidebar groups, separated by a gap.
+    /// Sidebar groups, each under a small heading (nil: no heading).
     static let groups: [[SettingsPane]] = [
-        [.general, .appearance, .personalisation, .island],
-        [.homeScreen, .music, .calendar, .systemPerformance, .activities, .fox],
-        [.notifications, .features, .shortcuts, .accessibility, .permissions],
+        [.general, .appearance, .accessibility, .shortcuts],
+        [.island, .personalisation, .homeScreen, .features],
+        [.activities, .focus, .music, .calendar, .aiAgents, .fox],
+        [.systemPerformance, .notifications, .permissions],
         [.about],
     ]
+    static let groupTitles: [String?] = ["FOXNOTCH", "Island", "Activities", "System", nil]
+
+    /// Extra words the sidebar search matches, so a setting can be found
+    /// by what it does, not only by its section's name.
+    var keywords: String {
+        switch self {
+        case .general: "startup login enable quit welcome behaviour"
+        case .appearance: "theme dark light system glow size animations liquid glass colour transparency"
+        case .accessibility: "contrast reduce motion readability"
+        case .shortcuts: "keyboard hotkeys shortcuts"
+        case .island: "dimensions position expansion hover click notch display floating"
+        case .personalisation: "default home view start open"
+        case .homeScreen: "home widgets layout order reorder drag reset tiles apps"
+        case .features: "show hide visibility switch on off"
+        case .activities: "smart activity stack priority sports downloads transfers iphone"
+        case .focus: "pomodoro timer break profiles deep work coding study reading gaming distraction apps hide block do not disturb shortcuts notifications calls messages strict flexible full screen countdown"
+        case .music: "spotify apple music player visualizer"
+        case .calendar: "events countdown"
+        case .aiAgents: "claude codex gemini cursor opencode usage limits tokens tasks hooks completion"
+        case .fox: "companion animations reactions personality mood idle sleep bubbles greeting intensity playful shy"
+        case .systemPerformance: "battery low power mode refresh energy cpu stats"
+        case .notifications: "alerts banners sounds priorities quiet critical indicators"
+        case .permissions: "privacy automation calendars accessibility bluetooth location local"
+        case .about: "version updates check github support reset"
+        }
+    }
+
+    func matches(_ query: String) -> Bool {
+        let words = query.lowercased().split(separator: " ")
+        let text = (title + " " + keywords).lowercased()
+        return words.allSatisfy { text.contains($0) }
+    }
 }
 
 /// A System Settings–style icon: a white symbol on a coloured rounded square.
@@ -132,30 +171,51 @@ struct SettingsView: View {
         _selection = AppStorage(wrappedValue: .general, "settingsSelectedPane", store: store)
     }
 
+    @State private var search = ""
+
     var body: some View {
         NavigationSplitView {
             List(selection: Binding(get: { selection }, set: { if let pane = $0 { selection = pane } })) {
                 ForEach(SettingsPane.groups.indices, id: \.self) { index in
-                    Section {
-                        ForEach(SettingsPane.groups[index]) { pane in
-                            Label {
-                                Text(pane.title)
-                            } icon: {
-                                SettingsIcon(pane: pane)
+                    let panes = SettingsPane.groups[index].filter { search.isEmpty || $0.matches(search) }
+                    if !panes.isEmpty {
+                        Section {
+                            ForEach(panes) { pane in
+                                Label {
+                                    Text(pane.title)
+                                } icon: {
+                                    SettingsIcon(pane: pane)
+                                }
+                                .tag(pane)
                             }
-                            .tag(pane)
+                        } header: {
+                            if let title = SettingsPane.groupTitles[index], search.isEmpty {
+                                Text(title)
+                            }
                         }
                     }
                 }
+                if !search.isEmpty, !SettingsPane.allCases.contains(where: { $0.matches(search) }) {
+                    Text("No Results")
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                }
             }
             .listStyle(.sidebar)
-            .navigationSplitViewColumnWidth(min: 200, ideal: 215, max: 260)
+            .searchable(text: $search, placement: .sidebar, prompt: "Search")
+            .onSubmit(of: .search) {
+                if let first = SettingsPane.groups.joined().first(where: { $0.matches(search) }) { selection = first }
+            }
+            .navigationSplitViewColumnWidth(min: 210, ideal: 225, max: 270)
             .toolbar(removing: .sidebarToggle)
         } detail: {
             detail(for: selection)
+                .id(selection)
+                .transition(.opacity)
                 .frame(minWidth: 460, maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(minWidth: 700, minHeight: 480)
+        .animation(.smooth(duration: 0.2), value: selection)
+        .frame(minWidth: 720, minHeight: 480)
         .tint(Theme.purple)
         .onChange(of: selection, initial: true) { _, pane in paneChanged(pane) }
     }
@@ -172,14 +232,16 @@ struct SettingsView: View {
         case .island: IslandSettingsView(settings: settings)
         case .features: FeatureSettingsView(settings: settings, registry: context.registry)
         case .notifications: NotificationSettingsView(settings: settings, registry: context.registry)
-        case .activities: ActivitiesSettingsView(settings: settings)
+        case .activities: ActivitiesSettingsView(settings: settings, part: .liveActivities)
+        case .aiAgents: ActivitiesSettingsView(settings: settings, part: .aiAgents)
+        case .focus: FocusSettingsView(settings: settings)
         case .music: MusicSettingsView(settings: settings)
         case .calendar: CalendarSettingsView(settings: settings)
         case .systemPerformance: SystemPerformanceSettingsView(settings: settings)
         case .accessibility: AccessibilitySettingsView(settings: settings)
         case .shortcuts: ShortcutSettingsView(settings: settings, registry: context.registry, hotKeys: context.hotKeys)
         case .permissions: PermissionsSettingsView()
-        case .about: AboutSettingsView(updates: context.updates)
+        case .about: AboutSettingsView(settings: settings, registry: context.registry, updates: context.updates)
         }
     }
 }
@@ -303,21 +365,6 @@ private struct GeneralSettingsView: View {
                 }
             }
 
-            Section("Software Update") {
-                Toggle("Check for updates automatically", isOn: $settings.autoCheckForUpdates)
-                LabeledContent {
-                    Button("Check Now") {
-                        Task { await updates.check(userInitiated: true) }
-                    }
-                    .disabled(updates.state == .checking)
-                } label: {
-                    HStack(spacing: 6) {
-                        Text("FOXNOTCH \(updates.displayVersion)")
-                        ChannelBadge()
-                    }
-                    Caption(updateStatus)
-                }
-            }
         }
         .formStyle(.grouped)
         .onAppear {
@@ -326,24 +373,6 @@ private struct GeneralSettingsView: View {
         }
     }
 
-    private var notConfiguredText: String {
-        AppIdentity.isStable ? "Available once FOXNOTCH is published on GitHub."
-            : "This build is updated by building it again on this Mac; it never downloads updates."
-    }
-
-    private var updateStatus: String {
-        switch updates.state {
-        case .checking: return "Checking…"
-        case .upToDate: return "You have the latest version."
-        case .available(let version, _): return "Version \(version) is available."
-        case .failed: return "The last check failed."
-        case .notConfigured: return notConfiguredText
-        case .idle:
-            if updates.repository == nil { return notConfiguredText }
-            if let date = updates.lastChecked { return "Last checked \(date.formatted(.relative(presentation: .named)))." }
-            return "Not checked yet."
-        }
-    }
 }
 
 // MARK: - Appearance
@@ -369,6 +398,9 @@ private struct AppearanceSettingsView: View {
 
             Section("Island") {
                 ValueSlider(title: "Glow intensity", value: $settings.glowIntensity, range: 0.1...1) { "\(Int($0 * 100))%" }
+                DetailToggle(title: "Reactive glow",
+                             detail: "The glow follows what your Mac is doing: dimmer when idle, breathing with music, a soft pulse while an AI agent works, green when something finishes or the charger changes, amber for low battery, calmer during Focus.",
+                             isOn: $settings.reactiveIsland)
                 Picker("Size when open", selection: $settings.islandSize) {
                     ForEach(IslandSize.allCases) { Text($0.title).tag($0) }
                 }
@@ -376,6 +408,18 @@ private struct AppearanceSettingsView: View {
                 Picker("Animations", selection: $settings.animationStyle) {
                     ForEach(AnimationStyle.allCases) { Text($0.title).tag($0) }
                 }
+            }
+
+            Section {
+                LabeledContent {
+                    Button("Edit Home Screen…") { AppCommands.openHomeEditor?() }
+                        .disabled(AppCommands.openHomeEditor == nil || !settings.isFeatureEnabled(.home))
+                } label: {
+                    Text("Liquid Glass")
+                    Caption("Frosted glass widgets with their own Dark, Light or System look. In the Home Screen editor: Appearance › Widget style › Glass, then Glass appearance. Saved with each layout.")
+                }
+            } header: {
+                Text("Liquid Glass")
             }
 
             Section {
@@ -490,6 +534,8 @@ private struct HomeScreenSettingsView: View {
             } footer: {
                 Caption("Apple's own widgets (WidgetKit) can't be placed in other apps on macOS, so the home screen offers FOXNOTCH widgets for the same things.")
             }
+
+            ViewOrderSection(settings: settings, registry: registry)
         }
         .formStyle(.grouped)
     }
@@ -517,6 +563,31 @@ private struct FoxSettingsView: View {
             }
 
             Section {
+                Picker("Personality", selection: $settings.foxPersonality) {
+                    ForEach(FoxPersonality.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                Caption(settings.foxPersonality.detail)
+                Picker("Animation", selection: $settings.foxIntensity) {
+                    ForEach(FoxIntensity.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                Caption("Calm moves less and draws fewer frames, which also saves battery. Lively wanders more.")
+                Picker("When nothing's happening", selection: $settings.foxIdleStyle) {
+                    ForEach(FoxIdleStyle.allCases) { Text($0.title).tag($0) }
+                }
+                Caption(settings.foxIdleStyle == .awake
+                        ? "The fox never naps; it sits and looks around instead."
+                        : "It naps after a quiet spell, and curls up when you've been away from the keyboard and mouse for \(Int((settings.foxIdleStyle.awayDelay ?? 0) / 60)) min. It wakes when something happens.")
+                DetailToggle(title: "Speech bubbles",
+                             detail: "Short words beside the fox (greetings, “Done!”, battery). Off: just a symbol. Critical battery always speaks.",
+                             isOn: $settings.foxBubbles)
+            } header: {
+                Text("Personality")
+            }
+            .disabled(!settings.foxCompanionEnabled)
+
+            Section {
                 ForEach(FoxReactionCategory.allCases) { category in
                     Toggle(isOn: Binding(
                         get: { settings.isFoxReactionEnabled(category) },
@@ -536,7 +607,7 @@ private struct FoxSettingsView: View {
             } header: {
                 Text("Reactions")
             } footer: {
-                Caption("The fox reacts to real events only. Critical battery always comes first; small, repeated changes (holding a volume key) give one reaction.")
+                Caption("The fox reacts to real events only. Critical battery always comes first; small, repeated changes (holding a volume key) give one reaction, and AI agents get a reaction now and then, not every turn. The fox never takes clicks or typing away from other apps.")
             }
             .disabled(!settings.foxCompanionEnabled)
         }
@@ -807,37 +878,121 @@ struct PermissionRow: View {
 // MARK: - About
 
 private struct AboutSettingsView: View {
+    @Bindable var settings: AppSettings
+    let registry: FeatureRegistry
     let updates: UpdateManager
+    @State private var confirmingReset = false
+    @State private var didReset = false
 
     var body: some View {
-        VStack(spacing: 14) {
-            Spacer()
-            // The FOXNOTCH logo, as the app icon, with its purple glow.
-            Image(nsImage: NSApp.applicationIconImage)
-                .resizable()
-                .interpolation(.high)
-                .frame(width: 128, height: 128)
-                .shadow(color: Theme.purple.opacity(0.45), radius: 22)
-            Text(AppIdentity.displayName)
-                .font(.system(size: 26, weight: .bold, design: .rounded))
-            Text("Your Mac. Your Island.")
-                .font(.title3)
-                .foregroundStyle(Theme.purple)
-            HStack(spacing: 6) {
-                Text("Version \(updates.displayVersion)")
-                    .foregroundStyle(.secondary)
-                ChannelBadge()
+        Form {
+            Section {
+                VStack(spacing: 8) {
+                    // The FOXNOTCH logo, as the app icon, with its purple glow.
+                    Image(nsImage: NSApp.applicationIconImage)
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: 96, height: 96)
+                        .shadow(color: Theme.purple.opacity(0.45), radius: 18)
+                    Text(AppIdentity.displayName)
+                        .font(.system(size: 24, weight: .bold, design: .rounded))
+                    Text("Your Mac. Your Island.")
+                        .font(.title3)
+                        .foregroundStyle(Theme.purple)
+                    HStack(spacing: 6) {
+                        Text("Version \(updates.displayVersion)")
+                            .foregroundStyle(.secondary)
+                        ChannelBadge()
+                    }
+                    Text("Free and open source under the MIT License.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
             }
-            if let repo = updates.repository, let url = URL(string: "https://github.com/\(repo)") {
-                Link("github.com/\(repo)", destination: url)
+
+            Section("Software Update") {
+                Toggle("Check for updates automatically", isOn: $settings.autoCheckForUpdates)
+                LabeledContent {
+                    Button("Check Now") {
+                        Task { await updates.check(userInitiated: true) }
+                    }
+                    .disabled(updates.state == .checking)
+                } label: {
+                    HStack(spacing: 6) {
+                        Text("FOXNOTCH \(updates.displayVersion)")
+                        ChannelBadge()
+                    }
+                    Caption(updateStatus)
+                }
             }
-            Button("Show Welcome…") { AppCommands.openOnboarding() }
-                .buttonStyle(.link)
-            Text("Free and open source under the MIT License.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Spacer()
+
+            Section("Support") {
+                if let repo = updates.repository, let url = URL(string: "https://github.com/\(repo)") {
+                    LabeledContent("Source and issues") { Link("github.com/\(repo)", destination: url) }
+                }
+                LabeledContent {
+                    Button("Show Welcome…") { AppCommands.openOnboarding() }
+                } label: {
+                    Text("Welcome and setup guide")
+                    Caption("The first-launch tour, permissions and island setup.")
+                }
+            }
+
+            Section {
+                LabeledContent {
+                    Button("Restore Default Layout") {
+                        withAnimation(.smooth(duration: 0.24)) { settings.resetFeatureOrder() }
+                    }
+                    .disabled(settings.featureOrder.isEmpty)
+                } label: {
+                    Text("Order of views")
+                    Caption("Puts the Apps tiles, header buttons and swiping back in FOXNOTCH's order.")
+                }
+                LabeledContent {
+                    Button("Reset All Settings…", role: .destructive) { confirmingReset = true }
+                } label: {
+                    Text("All settings")
+                    Caption(didReset ? "Every setting is back to its default."
+                            : "Puts every preference in Settings back to how FOXNOTCH first starts.")
+                }
+            } header: {
+                Text("Reset")
+            } footer: {
+                Caption("Kept: your home screen layouts (they have their own Reset Layout… in the Home Screen editor), API keys, agent connections, a running Focus session and macOS permissions. The welcome isn't shown again.")
+            }
+            .confirmationDialog("Reset all settings?", isPresented: $confirmingReset) {
+                Button("Reset All Settings", role: .destructive) {
+                    withAnimation(.smooth(duration: 0.24)) {
+                        settings.resetAll()
+                        didReset = true
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Every preference, including appearance, notifications, shortcuts, features and the view order, returns to its default. This can't be undone.")
+            }
         }
-        .frame(maxWidth: .infinity)
+        .formStyle(.grouped)
+    }
+
+    private var notConfiguredText: String {
+        AppIdentity.isStable ? "Available once FOXNOTCH is published on GitHub."
+            : "This build is updated by building it again on this Mac; it never downloads updates."
+    }
+
+    private var updateStatus: String {
+        switch updates.state {
+        case .checking: return "Checking…"
+        case .upToDate: return "You have the latest version."
+        case .available(let version, _): return "Version \(version) is available."
+        case .failed: return "The last check failed."
+        case .notConfigured: return notConfiguredText
+        case .idle:
+            if updates.repository == nil { return notConfiguredText }
+            if let date = updates.lastChecked { return "Last checked \(date.formatted(.relative(presentation: .named)))." }
+            return "Not checked yet."
+        }
     }
 }

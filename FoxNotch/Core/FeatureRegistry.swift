@@ -24,9 +24,21 @@ final class FeatureRegistry {
         all.first { $0.id == id }
     }
 
-    /// Features the user has switched on, in registration order.
+    /// Features the user has switched on, in the user's order (Settings ›
+    /// Personalisation; registration order by default).
     var enabled: [any IslandFeature] {
-        all.filter { settings.isFeatureEnabled($0.id) }
+        ordered.filter { settings.isFeatureEnabled($0.id) }
+    }
+
+    /// Every feature in the user's order.
+    var ordered: [any IslandFeature] {
+        settings.ordered(all.map(\.id.rawValue)).compactMap { id in all.first { $0.id.rawValue == id } }
+    }
+
+    /// Saves a new order of the enabled features (from dragging in Apps or
+    /// Settings).
+    func setOrder(ofEnabled ids: [FeatureID]) {
+        settings.setFeatureOrder(visible: ids.map(\.rawValue), all: all.map(\.id.rawValue))
     }
 
     func isActive(_ id: FeatureID) -> Bool { active.contains(id) }

@@ -9,4 +9,10 @@ enum AppCommands {
     static var openHomeEditor: (() -> Void)?
     /// Opens the welcome (first-launch onboarding) again, from Settings.
     static var openOnboarding: () -> Void = {}
+
+    /// Opens Settings on one section (a `SettingsPane` raw value).
+    static func openSettings(pane: String) {
+        UserDefaults.standard.set(pane, forKey: "settingsSelectedPane")
+        openSettings()
+    }
 }

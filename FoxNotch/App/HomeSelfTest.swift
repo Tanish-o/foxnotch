@@ -157,6 +157,13 @@ enum HomeSelfTest {
         check(abs(rects[0].minX - (580 - (rects[2].maxX - rects[0].minX)) / 2) < 1, "old centring kept")
         check(layout.migrated() == layout, "migration runs once")
         check(layout.theme.widgetStyle == .glass, "a customised theme keeps its widget style")
+        check(layout.theme.glassAppearance == .system, "older files open with System glass")
+        var light = layout.theme
+        light.glassAppearance = .light
+        let reloaded = try? JSONDecoder().decode(HomeTheme.self, from: JSONEncoder().encode(light))
+        check(reloaded?.glassAppearance == .light, "the glass appearance is saved")
+        light.glassAppearance = .system
+        check(light.glassAppearanceChoice == nil && light == layout.theme, "System glass saves like before")
 
         // Version 2 file with the untouched default theme: widgets become
         // borderless; a deliberately styled layout is kept.

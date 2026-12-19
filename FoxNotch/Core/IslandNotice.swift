@@ -12,7 +12,7 @@ enum IslandNotice: String, CaseIterable, Identifiable, Codable, Sendable {
     case phones, bluetooth, wifi
     case power, battery
     case volume, brightness
-    case aiTasks, aiLimits, downloads, sports
+    case aiTasks, aiLimits, downloads, sports, focus
 
     var id: String { rawValue }
 
@@ -29,6 +29,7 @@ enum IslandNotice: String, CaseIterable, Identifiable, Codable, Sendable {
         case .aiLimits: "AI usage limits"
         case .downloads: "Finished downloads"
         case .sports: "Live sports highlights"
+        case .focus: "Focus sessions and timers"
         }
     }
 
@@ -46,6 +47,7 @@ enum IslandNotice: String, CaseIterable, Identifiable, Codable, Sendable {
         case .aiLimits: "An AI provider's stated limit is almost or fully used."
         case .downloads: "A download in your watched folder finished or stopped."
         case .sports: "Goals, wickets, breaks and results for matches you follow."
+        case .focus: "A focus session, break or timer ended."
         }
     }
 
@@ -62,6 +64,7 @@ enum IslandNotice: String, CaseIterable, Identifiable, Codable, Sendable {
         case .aiLimits: "gauge.with.dots.needle.67percent"
         case .downloads: "arrow.down.circle.fill"
         case .sports: "sportscourt.fill"
+        case .focus: "timer"
         }
     }
 
@@ -79,7 +82,7 @@ enum IslandNotice: String, CaseIterable, Identifiable, Codable, Sendable {
 /// activities). Turning one off hides it there only; the feature keeps
 /// running and its view in the open island is unchanged.
 enum IslandIndicator: String, CaseIterable, Identifiable, Codable, Sendable {
-    case music, downloads, aiTasks, sports
+    case music, downloads, aiTasks, sports, focus
 
     var id: String { rawValue }
 
@@ -89,6 +92,7 @@ enum IslandIndicator: String, CaseIterable, Identifiable, Codable, Sendable {
         case .downloads: "Downloads in progress"
         case .aiTasks: "AI agent working"
         case .sports: "Live score"
+        case .focus: "Focus timer"
         }
     }
 
@@ -98,6 +102,7 @@ enum IslandIndicator: String, CaseIterable, Identifiable, Codable, Sendable {
         case .downloads: "Progress of a download in your watched folder."
         case .aiTasks: "A small working indicator while an AI agent runs a task, and its result when it ends."
         case .sports: "The score of a followed match while it's in play."
+        case .focus: "The time left in a focus session, break or timer."
         }
     }
 
@@ -107,6 +112,7 @@ enum IslandIndicator: String, CaseIterable, Identifiable, Codable, Sendable {
         case .downloads: "arrow.down.circle"
         case .aiTasks: "sparkles"
         case .sports: "sportscourt"
+        case .focus: "timer"
         }
     }
 }

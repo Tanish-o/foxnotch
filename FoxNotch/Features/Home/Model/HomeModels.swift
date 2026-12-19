@@ -195,6 +195,23 @@ enum WidgetBackgroundStyle: String, Codable, CaseIterable, Identifiable, Sendabl
     }
 }
 
+/// Light or dark Liquid Glass (the `glass` widget style). System follows
+/// the island's appearance (and stays dark on a custom background).
+enum GlassAppearance: String, Codable, CaseIterable, Identifiable, Sendable {
+    case system, dark, light
+    var id: String { rawValue }
+    var title: String { rawValue.capitalized }
+
+    /// The colour scheme forced on glass widgets; nil follows the island.
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .dark: .dark
+        case .light: .light
+        }
+    }
+}
+
 enum HomeFontDesign: String, Codable, CaseIterable, Identifiable, Sendable {
     case standard, rounded, serif, monospaced
     var id: String { rawValue }
@@ -227,6 +244,8 @@ struct HomeTheme: Codable, Hashable, Sendable {
     var widgetStyle: WidgetBackgroundStyle = .plain
     /// Opacity of widget backgrounds (0...1).
     var widgetOpacity: Double = 0.07
+    /// Liquid Glass appearance; nil (older files) is System.
+    var glassAppearanceChoice: GlassAppearance?
     var accent = StoredColor.purple
     var fontDesign: HomeFontDesign = .rounded
     /// Multiplies text sizes (0.85...1.25).
@@ -313,6 +332,11 @@ struct HomeConfiguration: Codable, Hashable, Sendable {
 }
 
 extension HomeTheme {
+    var glassAppearance: GlassAppearance {
+        get { glassAppearanceChoice ?? .system }
+        set { glassAppearanceChoice = newValue == .system ? nil : newValue }
+    }
+
     /// The default theme before version 3, when widgets sat on a faint
     /// glass card by default.
     static var legacyDefault: HomeTheme {
