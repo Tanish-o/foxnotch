@@ -36,6 +36,9 @@ enum IslandSelfTest {
         navigationHint()
         smartActivityStack()
         energy()
+        focus()
+        viewOrder()
+        reactiveIsland()
         print("Island self-test: \(passes) passed, \(failures) failed")
         exit(failures == 0 ? 0 : 1)
     }
@@ -586,12 +589,15 @@ enum IslandSelfTest {
         check(SettingsPane.personalisation.title == "Personalisation" && SettingsPane.notifications.title == "Notifications", "section names")
         check(Set(listed) == Set(SettingsPane.allCases) && listed.count == SettingsPane.allCases.count,
               "every section is in the sidebar exactly once")
-        for pane in [SettingsPane.music, .calendar, .systemPerformance, .accessibility, .homeScreen, .activities] {
+        for pane in [SettingsPane.music, .calendar, .systemPerformance, .accessibility, .homeScreen, .activities, .aiAgents] {
             check(listed.contains(pane), "\(pane.title) is in the sidebar")
         }
         check(SettingsPane.homeScreen.rawValue == "homeScreen" && SettingsPane.activities.rawValue == "activities",
               "renamed sections keep their stored names")
-        check(SettingsPane.homeScreen.title == "Home & Widgets", "Home & Widgets title")
+        check(SettingsPane.homeScreen.title == "Dashboard" && SettingsPane.about.title == "About & Updates", "Dashboard and About & Updates titles")
+        check(SettingsPane.groupTitles.count == SettingsPane.groups.count, "every sidebar group has a heading slot")
+        check(SettingsPane.aiAgents.matches("claude") && SettingsPane.systemPerformance.matches("low power")
+              && SettingsPane.homeScreen.matches("reorder") && !SettingsPane.fox.matches("spotify"), "search finds settings by what they do")
     }
 
     private static func onboarding() {
@@ -696,6 +702,146 @@ enum IslandSelfTest {
             controller.collapse()
         }
     }
+    /// The Focus timer: defaults, priorities, and the timer's model (a
+    /// scratch suite; no real timer is left running).
+    private static func focus() {
+        withSettings { settings, defaults in
+            check(settings.isFeatureEnabled(.focus), "Focus is on by default")
+            check(settings.focusMinutes == 25 && settings.focusShortBreakMinutes == 5 && settings.focusLongBreakMinutes == 15
+                  && settings.focusRounds == 4, "Pomodoro defaults are 25 / 5 / 15, four rounds")
+            check(!settings.focusAutoContinue && settings.focusSound && !settings.focusSystemNotifications,
+                  "no auto-continue, sound on, macOS notification off by default")
+            check(settings.focusBreakScreen, "full-screen breaks are on by default")
+            check(settings.focusProfiles.map(\.name) == ["Deep Work", "Coding", "Study", "Reading", "Gaming", "Custom"],
+                  "the six built-in Focus profiles")
+            let custom = settings.focusProfile
+            check(custom.name == "Custom" && custom.focusMinutes == 25 && custom.shortBreakMinutes == 5
+                  && custom.longBreakMinutes == 15 && custom.rounds == 4 && custom.breakScreen,
+                  "Custom is selected and keeps the earlier lengths")
+            check(!settings.focusDistractionControl && !settings.focusCountdownSound && settings.focusBreakStyle == .system,
+                  "distraction control and countdown ticks off, break screen follows the system")
+            let copy = settings.duplicateFocusProfile(custom.id)
+            settings.updateFocusProfile(copy!) { $0.focusMinutes = 90 }
+            check(settings.focusProfile.id == copy && settings.focusProfile.focusMinutes == 90 && settings.focusProfile.name == "Custom copy",
+                  "a duplicated profile is selected and edited on its own")
+            check(AppSettings(defaults: defaults).focusProfile.focusMinutes == 90, "profiles survive a restart")
+            settings.deleteFocusProfile(copy!)
+            check(settings.focusProfile.name == "Custom" && settings.focusProfiles.count == 6, "deleting falls back to Custom")
+            check(settings.isNoticeEnabled(.focus) && settings.isIndicatorEnabled(.focus), "Focus banner and indicator on by default")
+            check(settings.isFoxReactionEnabled(.focus), "the fox's Focus reactions are on by default")
+        }
+        check(ActivityPriority.focus > ActivityPriority.music, "a running session outranks music beside the notch")
+        var rules = FocusProfile(name: "T", symbol: "x", focus: 1, shortBreak: 1, longBreak: 1, rounds: 2)
+        rules.blockedApps = [FocusApp(bundleID: "com.example.chat", name: "Chat")]
+        check(rules.isDistraction("com.example.chat") && !rules.isDistraction("com.example.editor"), "listed apps are distractions")
+        rules.allowedApps = [FocusApp(bundleID: "com.example.editor", name: "Editor")]
+        check(rules.isDistraction("com.example.web") && !rules.isDistraction("com.example.editor"),
+              "with allowed apps, every other app is a distraction")
+        check(!rules.isDistraction("com.apple.finder") && !rules.isDistraction(Bundle.main.bundleIdentifier) && !rules.isDistraction(nil),
+              "Finder and FOXNOTCH are never distractions")
+        check(ActivityCategory.inferred(for: .focus, indicator: .focus) == .interactive, "Focus is in the interactive tier")
+
+        let suite = "foxnotch-focus-test-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let config = FocusTimer.Config(focus: 60, shortBreak: 30, longBreak: 45, rounds: 2, autoContinue: false)
+        let timer = FocusTimer(defaults: defaults, config: { config })
+        var finished: [FocusOutcome] = []
+        timer.onFinish = { outcome, _ in finished.append(outcome) }
+        let start = Date()
+        timer.start(.focus, label: "  Write the report  ", now: start)
+        check(timer.session?.label == "Write the report" && timer.session?.round == 1, "a session starts with a trimmed label, round 1")
+        timer.pause(now: start.addingTimeInterval(20))
+        check(timer.session?.remaining(at: start.addingTimeInterval(500)) == 40, "a paused session's time stands still")
+        let reloaded = FocusTimer(defaults: defaults, config: { config })
+        check(reloaded.session?.isPaused == true && reloaded.session?.remaining(at: Date()) == 40, "a paused session survives a restart")
+        reloaded.suspend()
+        timer.resume(now: start.addingTimeInterval(100))
+        timer.checkDue(now: start.addingTimeInterval(140))
+        check(timer.session == nil && finished.count == 1 && timer.completedRounds == 1, "a session ends once, on time")
+        check(timer.nextKind == .shortBreak && timer.justFinished?.kind == .focus, "focus is followed by a break, shown as done")
+        timer.start(.timer, label: nil, now: start)
+        timer.stop()
+        check(timer.session == nil && finished.count == 1, "stopping a timer doesn't count as finishing it")
+        timer.start(.shortBreak, label: nil, now: start)
+        timer.endBreakEarly(now: start.addingTimeInterval(10))
+        check(timer.session == nil && finished.count == 1 && timer.lastFinished?.kind == .shortBreak
+              && timer.completedRounds == 1 && timer.nextKind == .focus,
+              "End Break ends a break quietly and moves on to focus")
+        timer.start(.focus, label: nil, now: start)
+        timer.endBreakEarly(now: start)
+        check(timer.session?.kind == .focus, "End Break never ends a focus session")
+        timer.stop()
+        timer.suspend()
+        check(FocusFormat.clock(24 * 60 + 12.2) == "24:13" && FocusFormat.clock(3900) == "1:05:00", "time left reads like a clock")
+    }
+
+    /// Smart Reactive Island: the glow's mood comes only from real state.
+    private static func reactiveIsland() {
+        func live(_ indicator: IslandIndicator?, _ state: ActivityState = .active, ambient: Bool = false) -> LiveActivity {
+            LiveActivity(priority: 1, leadingWidth: 10, trailingWidth: 10, leading: AnyView(EmptyView()),
+                         trailing: AnyView(EmptyView()), isAmbient: ambient, indicator: indicator, state: state)
+        }
+        func alert(_ notice: IslandNotice, critical: Bool = false) -> IslandAlert {
+            var alert = IslandAlert(duration: 2, contentHeight: 40, content: AnyView(EmptyView()), notice: notice)
+            alert.isCritical = critical
+            return alert
+        }
+        let id = FeatureID("test")
+        check(IslandMood.resolve(mode: .idle, alert: nil, live: nil) == .idle, "nothing going on: idle")
+        check(IslandMood.resolve(mode: .live(id), alert: nil, live: live(.music)) == .music, "music playing")
+        check(IslandMood.resolve(mode: .live(id), alert: nil, live: live(.music, .paused)) == .idle, "paused music is idle")
+        check(IslandMood.resolve(mode: .live(id), alert: nil, live: live(.aiTasks)) == .working, "an AI agent working")
+        check(IslandMood.resolve(mode: .live(id), alert: nil, live: live(.aiTasks, .completed)) == .success, "an AI task done")
+        check(IslandMood.resolve(mode: .live(id), alert: nil, live: live(.focus)) == .focus, "Focus is calm")
+        check(IslandMood.resolve(mode: .live(id), alert: nil, live: live(nil, ambient: true)) == .idle, "Home's ambient items stay idle")
+        check(IslandMood.resolve(mode: .alert(UUID()), alert: alert(.power), live: nil) == .energy, "charger changes")
+        check(IslandMood.resolve(mode: .alert(UUID()), alert: alert(.battery), live: nil) == .lowBattery, "low battery")
+        check(IslandMood.resolve(mode: .alert(UUID()), alert: alert(.volume), live: nil) == .adjusting, "volume keys")
+        check(IslandMood.resolve(mode: .alert(UUID()), alert: alert(.aiTasks, critical: true), live: nil) == .lowBattery,
+              "a failed AI task warns, not celebrates")
+        check(IslandMood.resolve(mode: .expanded(nil), alert: nil, live: live(.music)) == .neutral, "opened island keeps its glow")
+        withSettings { settings, _ in check(settings.reactiveIsland, "reactive glow is on by default") }
+    }
+
+    /// The user's order of the island's views (Apps tiles, header, swiping).
+    private static func viewOrder() {
+        let all = ["home", "music", "calendar", "aiUsage", "systemStats", "focus"]
+        check(AppSettings.ordered(all, by: []) == all, "no saved order keeps the default order")
+        check(AppSettings.ordered(all, by: ["focus", "music"]) == ["focus", "music", "home", "calendar", "aiUsage", "systemStats"],
+              "saved ids come first, the rest keep their default order")
+        check(AppSettings.ordered(all, by: ["gone", "calendar"]).first == "calendar", "an unknown saved id is ignored")
+        withSettings { settings, defaults in
+            check(settings.featureOrder.isEmpty, "default order by default")
+            // Calendar is switched off (not shown); dragging Focus first
+            // among the shown tiles keeps Calendar in its place.
+            settings.setFeatureOrder(visible: ["focus", "home", "music", "aiUsage", "systemStats"], all: all)
+            check(settings.ordered(all) == ["focus", "home", "calendar", "music", "aiUsage", "systemStats"],
+                  "reordering shown tiles keeps a hidden one's place")
+            check(AppSettings(defaults: defaults).featureOrder == settings.featureOrder, "the order survives a restart")
+            settings.resetFeatureOrder()
+            check(settings.ordered(all) == all && AppSettings(defaults: defaults).featureOrder.isEmpty, "Restore Default Layout")
+        }
+        // Reset All Settings: preferences back to defaults, onboarding kept.
+        withSettings { settings, defaults in
+            settings.featureOrder = ["focus"]
+            settings.appearanceMode = .light
+            settings.glowIntensity = 0.2
+            settings.setFeature(.focus, enabled: false)
+            settings.setNotice(.wifi, enabled: false)
+            settings.focusMinutes = 50
+            settings.onboardingCompleted = true
+            settings.resetAll()
+            check(settings.featureOrder.isEmpty && settings.appearanceMode == .dark && settings.glowIntensity == 0.7
+                  && settings.isFeatureEnabled(.focus) && settings.isNoticeEnabled(.wifi) && settings.focusMinutes == 25,
+                  "Reset All Settings restores the defaults")
+            let reloaded = AppSettings(defaults: defaults)
+            check(reloaded.appearanceMode == .dark && reloaded.focusMinutes == 25 && reloaded.isNoticeEnabled(.wifi),
+                  "the reset survives a restart")
+            check(reloaded.onboardingCompleted, "the reset keeps onboarding done")
+        }
+    }
+
     /// Low Power Mode and "unseen" rules, and the shared background clock.
     private static func energy() {
         let energy = EnergyMonitor.shared

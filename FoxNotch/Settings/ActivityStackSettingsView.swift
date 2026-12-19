@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Settings section for configuring the Smart Activity Stack inside
-/// Settings › AI & Activities.
+/// Settings › Live Activities.
 struct ActivityStackSettingsSection: View {
     @Bindable var settings: AppSettings
 

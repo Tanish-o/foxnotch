@@ -19,6 +19,8 @@ struct FoxReaction: Equatable {
         case volumeUp, volumeDown, muted, unmuted
         case brighter, dimmer
         case newTrack, musicPaused
+        case focusDone, breakOver
+        case agentStarted, agentDone
     }
 
     /// How the message bubble is tinted.
@@ -40,6 +42,10 @@ struct FoxReaction: Equatable {
         case .criticalBattery: 100
         case .lowBattery: 80
         case .greeting: 70
+        case .focusDone: 65
+        case .agentDone: 45
+        case .agentStarted: 32
+        case .breakOver: 55
         case .chargerConnected, .chargerDisconnected, .fullyCharged: 60
         case .deviceConnected, .deviceDisconnected: 50
         case .newTrack, .musicPaused: 40
@@ -61,6 +67,10 @@ struct FoxReaction: Equatable {
         case .deviceConnected, .deviceDisconnected: 3
         case .newTrack, .musicPaused: 4
         case .greeting: .infinity
+        // AI agents start and finish turns often: a reaction now and then
+        // is company, every turn would be noise.
+        case .agentStarted: 300
+        case .agentDone: 120
         default: 8
         }
     }
@@ -80,6 +90,10 @@ struct FoxReaction: Equatable {
         case .brighter, .dimmer: 1.6
         case .newTrack: 1.5
         case .musicPaused: 1.6
+        case .focusDone: 2.6
+        case .breakOver: 2.0
+        case .agentStarted: 1.4
+        case .agentDone: 2.2
         case .volumeUp: 0.7
         case .volumeDown: 0.8
         }
@@ -303,6 +317,40 @@ final class FoxReactionBehaviour: FoxBehaviour {
             fox.targets.sit = 1
             fox.targets.tailLift = 0
             fox.pose.bob = CGFloat(sin(t * 2) * 0.4)
+
+        case .focusDone:
+            // Cheers: turns to you, three happy hops, then a wave.
+            fox.face(-1)
+            fox.targets.happy = 1
+            fox.targets.tailLift = 0.5
+            fox.pose.tailWag = CGFloat(sin(t * 18) * 0.4)
+            hops(fox, t: t, count: 3, height: 7)
+            let waving = t > 1.1 && t < reaction.duration - 0.3
+            fox.pose.pawRaise = waving ? CGFloat(0.6 + 0.4 * sin(t * 12)) : 0
+
+        case .breakOver:
+            // A long stretch, then ears up, ready to go.
+            let stretch = t < 1.1 ? sin(t / 1.1 * .pi) : 0
+            fox.pose.squash = CGFloat(1 - 0.08 * stretch)
+            fox.targets.headTilt = t < 1.1 ? 0.25 : -0.12
+            fox.targets.tailLift = t < 1.1 ? 0.1 : 0.4
+            fox.pose.earFlick = t > 1.1 && t < 1.3 ? 1 : 0
+            if t > 1.2 { hops(fox, t: t - 1.2, count: 1, height: 4) }
+
+        case .agentStarted:
+            // Curious: ears up, a look at the island, head cocked.
+            fox.face(-1)
+            fox.targets.headTilt = t < 0.6 ? -0.22 : CGFloat(-0.05 + 0.1 * sin(t * 3))
+            fox.targets.tailLift = 0.25
+            fox.pose.earFlick = (t < 0.12 || (t > 0.7 && t < 0.82)) ? 1 : 0
+
+        case .agentDone:
+            // Celebrates: two hops, beaming, tail swishing.
+            fox.face(-1)
+            fox.targets.happy = 1
+            fox.targets.tailLift = 0.5
+            fox.pose.tailWag = CGFloat(sin(t * 18) * 0.4)
+            hops(fox, t: t, count: 2, height: 6)
         }
     }
 

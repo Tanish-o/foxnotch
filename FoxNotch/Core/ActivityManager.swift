@@ -19,12 +19,17 @@ enum ActivityPriority {
     /// The selected AI agent's usage: below everything else, so it only
     /// shows when nothing more current is around the notch.
     static let aiUsage = 40
+    /// A running focus session, break or timer: the user started it and
+    /// the time left is the point, so it sits just above music (a paused
+    /// one drops below it).
+    static let focus = 105
 
     // Alerts (temporary expansion). System events use 40...100
     // (`SystemEventPriority`); low and critical battery stay on top.
     static let sportsHighlight = 70
     static let aiUsageWarning = 65
     static let aiTaskFinished = 55
+    static let focusFinished = 68
     static let transferFinished = 50
 }
 

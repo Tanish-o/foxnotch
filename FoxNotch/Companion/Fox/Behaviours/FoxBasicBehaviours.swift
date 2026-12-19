@@ -189,3 +189,31 @@ final class FoxSleep: FoxBehaviour {
         return false
     }
 }
+
+/// An AI agent is working: sits beside the island, facing it, attentive.
+/// Small nods as if following along, an ear flick now and then, the tail
+/// swaying slowly. Calm frame rate; it lasts until the work stops.
+final class FoxWatchWork: FoxBehaviour {
+    let name = "watchWork"
+    let frameRate = FoxFrameRate.calm
+
+    func begin(_ fox: FoxBody, world: FoxWorld) {
+        fox.relax()
+        fox.targets.sit = 1
+        fox.targets.sleep = 0
+        fox.targets.tailLift = 0.12
+        fox.face(-fox.pose.x)
+    }
+
+    func update(_ fox: FoxBody, world: FoxWorld, dt: Double, time: Double) -> Bool {
+        fox.face(-fox.pose.x)
+        fox.pose.bob = CGFloat(sin(time * 2) * 0.3)
+        // Reading along: a small nod every couple of seconds, looking up at
+        // the island in between.
+        let cycle = time.truncatingRemainder(dividingBy: 2.6)
+        fox.targets.headTilt = cycle < 0.5 ? 0.12 : -0.1
+        fox.pose.tailWag = CGFloat(sin(time * 1.4) * 0.14)
+        fox.pose.earFlick = time.truncatingRemainder(dividingBy: 5.3) < 0.14 ? 1 : 0
+        return false
+    }
+}

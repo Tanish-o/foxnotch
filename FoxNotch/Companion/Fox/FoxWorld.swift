@@ -25,6 +25,17 @@ struct FoxWorld: Equatable {
     /// Track tempo when the player reports one (Apple Music's BPM field).
     /// `nil` means unknown: the fox then dances to a steady default beat.
     var tempoBPM: Double?
+    /// A Focus-timer focus session is running: the fox keeps quiet company.
+    var isFocusing = false
+    /// An AI agent is working on a task (its live activity is active).
+    var isAgentWorking = false
+    /// On the charger (from the power source, then charger events).
+    var isCharging = false
+    /// No keyboard or mouse input for a while (Settings › idle behaviour).
+    var isMacAway = false
+    var personality: FoxPersonality = .balanced
+    var idleStyle: FoxIdleStyle = .normal
+    var intensity: FoxIntensity = .normal
 
     /// Space kept between the fox and the island's edge.
     static let edgeGap: CGFloat = 18

@@ -31,12 +31,18 @@ struct AIUsageExpandedView: View {
                     service: agents,
                     selectedID: feature.selectedAgentID,
                     select: { feature.select($0) },
-                    extraCount: providers.count
-                ) {
-                    ForEach(providers, id: \.id) { provider in
-                        AIUsageRow(provider: provider, state: service.states[provider.id])
+                    extraIDs: providers.map(\.id),
+                    extraTile: { id in
+                        if let provider = providers.first(where: { $0.id == id }) {
+                            AIUsageRow(provider: provider, state: service.states[provider.id], isTile: true)
+                        }
+                    },
+                    extraDetail: { id in
+                        if let provider = providers.first(where: { $0.id == id }) {
+                            AIUsageRow(provider: provider, state: service.states[provider.id])
+                        }
                     }
-                }
+                )
             }
             .padding(.vertical, 2)
         }
@@ -46,8 +52,68 @@ struct AIUsageExpandedView: View {
 private struct AIUsageRow: View {
     let provider: any AIUsageProvider
     let state: AIUsageState?
+    /// The compact tile in the grid (spend, bar, one line).
+    var isTile = false
 
     var body: some View {
+        if isTile { tile } else { card }
+    }
+
+    private var tile: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: provider.symbolName)
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(tint)
+                    .frame(width: 20, height: 20)
+                    .background(RoundedRectangle(cornerRadius: 5.5, style: .continuous).fill(tint.opacity(0.16)))
+                Text(provider.name)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Theme.primaryText)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                Spacer(minLength: 2)
+                Text(snapshot?.spendUSD.map(AIUsageFormat.usd) ?? "—")
+                    .font(.system(size: 12.5, weight: .bold).monospacedDigit())
+                    .foregroundStyle(snapshot == nil ? Theme.secondaryText : Theme.primaryText)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            if let fraction = snapshot?.usedFraction {
+                AIUsageBar(fraction: fraction, tint: tint)
+            } else {
+                Capsule().fill(Theme.wash(0.06)).frame(height: 5)
+            }
+            HStack(spacing: 4) {
+                if isError {
+                    Image(systemName: "clock.badge.exclamationmark")
+                        .foregroundStyle(ActivityTone.warning.color)
+                }
+                Text(tileStatus)
+            }
+            .font(.system(size: 9.5))
+            .foregroundStyle(Theme.tertiaryText)
+            .lineLimit(1)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 8)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.card))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.wash(0.09), lineWidth: 0.75))
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Shows details")
+    }
+
+    /// A few words: what's left of the budget, or the state.
+    private var tileStatus: String {
+        guard let snapshot else { return state == .loading ? "Checking…" : "Unavailable" }
+        if isError { return "Outdated" }
+        if snapshot.level == .limitReached { return "Limit reached" }
+        if let remaining = snapshot.remainingUSD { return "\(AIUsageFormat.usd(remaining)) left" }
+        return "API key · spend"
+    }
+
+    private var card: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Image(systemName: provider.symbolName)
@@ -76,6 +142,7 @@ private struct AIUsageRow: View {
                     .overlay(Capsule().strokeBorder(tint.opacity(0.3), lineWidth: 0.5))
                     .fixedSize()
             }
+            .padding(.trailing, 26)
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .firstTextBaseline) {

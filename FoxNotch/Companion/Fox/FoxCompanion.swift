@@ -1,4 +1,5 @@
 import AppKit
+import IOKit.ps
 import SwiftUI
 
 /// FOX Companion: a small animated fox living around the notch.
@@ -31,10 +32,42 @@ final class FoxCompanion: IslandCompanion {
     private var brightnessAnchor: Double?
     private var greeted = false
     private weak var island: IslandController?
+    /// On the charger: read once from the power source, then kept up to
+    /// date by charger events.
+    private var isCharging = FoxCompanion.readCharging()
+    /// Seconds since the last keyboard or mouse input, checked on the
+    /// shared slow clock (never per frame).
+    private var macIdleSeconds: TimeInterval = 0
+    private var agentWasWorking = false
+    private var agentWasDone = false
 
     init(settings: AppSettings, music: @escaping () -> MusicSignal) {
         self.settings = settings
         self.music = music
+        CoarseClock.shared.schedule("fox.away", every: 20) { [weak self] in self?.checkAway() }
+    }
+
+    /// `CGEventSource` reports the session's last input time (public; no
+    /// permission, no event monitoring).
+    private func checkAway() {
+        guard isActive else { return }
+        macIdleSeconds = CGEventSource.secondsSinceLastEventType(.combinedSessionState,
+                                                                  eventType: CGEventType(rawValue: ~0)!)
+    }
+
+    private static func readCharging() -> Bool {
+        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let type = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() else { return false }
+        return (type as String) == kIOPMACPowerKey
+    }
+
+    /// Plays a reaction, without its words when speech bubbles are off (or
+    /// a shy fox, except warnings): critical battery always speaks.
+    private func say(_ reaction: FoxReaction, now: Date = .now) {
+        var reaction = reaction
+        let quiet = !settings.foxBubbles || (settings.foxPersonality == .shy && reaction.tone == .normal)
+        if quiet, reaction.tone != .critical { reaction.message = nil }
+        brain.react(reaction, now: now)
     }
 
     func makeView(island: IslandController) -> AnyView {
@@ -77,7 +110,7 @@ final class FoxCompanion: IslandCompanion {
             case .devices: kinds.insert(.bluetooth)
             case .volume: kinds.insert(.volume)
             case .brightness: kinds.insert(.brightness)
-            case .media: break
+            case .media, .focus, .agents: break
             }
         }
         return kinds
@@ -88,6 +121,11 @@ final class FoxCompanion: IslandCompanion {
     /// A Mac event from the system-event monitors.
     func handle(_ event: SystemEvent, now: Date = .now) {
         guard isActive, let change = event.change else { return }
+        switch change {
+        case .chargerConnected, .fullyCharged: isCharging = true
+        case .chargerDisconnected: isCharging = false
+        default: break
+        }
         let category: FoxReactionCategory
         switch change {
         case .lowBattery, .criticalBattery: category = .battery
@@ -108,13 +146,13 @@ final class FoxCompanion: IslandCompanion {
             let delta = level - anchor
             guard abs(delta) >= FoxReactionMapper.brightnessThreshold else { return }
             brightnessAnchor = level
-            brain.react(FoxReaction(kind: delta > 0 ? .brighter : .dimmer,
+            say(FoxReaction(kind: delta > 0 ? .brighter : .dimmer,
                                     symbol: delta > 0 ? "sun.max.fill" : "moon.fill"), now: now)
             return
         }
         let deviceSymbol = event.kind == .bluetooth ? event.symbol : nil
         if let reaction = FoxReactionMapper.reaction(for: change, deviceSymbol: deviceSymbol) {
-            brain.react(reaction, now: now)
+            say(reaction, now: now)
         }
     }
 
@@ -125,9 +163,34 @@ final class FoxCompanion: IslandCompanion {
         guard isActive, settings.isFoxReactionEnabled(.media), let before = lastMusic else { return }
         if signal.isPlaying, before.isPlaying, let id = signal.trackID, let old = before.trackID, id != old {
             let title = signal.title.map { FoxReactionMapper.short($0, limit: 20) }
-            brain.react(FoxReaction(kind: .newTrack, message: title, symbol: "music.note"), now: now)
+            say(FoxReaction(kind: .newTrack, message: title, symbol: "music.note"), now: now)
         } else if !signal.isPlaying, before.isPlaying, signal.trackID != nil {
-            brain.react(FoxReaction(kind: .musicPaused, symbol: "pause.fill"), now: now)
+            say(FoxReaction(kind: .musicPaused, symbol: "pause.fill"), now: now)
+        }
+    }
+
+    /// Moments from the Focus timer (it reaches the fox only through
+    /// `AppDelegate`, never its types).
+    enum FocusMoment: Equatable {
+        case focusFinished(label: String?)
+        case breakFinished
+        case timerFinished(label: String?)
+    }
+
+    /// Whether a focus session is running (set by `AppDelegate`).
+    var isFocusing: () -> Bool = { false }
+
+    func noticeFocus(_ moment: FocusMoment, now: Date = .now) {
+        guard isActive, settings.isFoxReactionEnabled(.focus) else { return }
+        switch moment {
+        case .focusFinished(let label):
+            say(FoxReaction(kind: .focusDone, message: label.map { FoxReactionMapper.short($0, limit: 18) } ?? "Focus done!",
+                                    symbol: "checkmark.seal.fill", tone: .positive), now: now)
+        case .breakFinished:
+            say(FoxReaction(kind: .breakOver, message: "Break's over", symbol: "brain.head.profile"), now: now)
+        case .timerFinished(let label):
+            say(FoxReaction(kind: .breakOver, message: label.map { FoxReactionMapper.short($0, limit: 18) } ?? "Time's up",
+                                    symbol: "timer"), now: now)
         }
     }
 
@@ -141,7 +204,7 @@ final class FoxCompanion: IslandCompanion {
                 guard let self, self.isActive, self.settings.foxGreetingEnabled else { return }
                 let firstEver = !defaults.bool(forKey: Self.greetedKey)
                 defaults.set(true, forKey: Self.greetedKey)
-                self.brain.react(FoxReactionMapper.greeting(now: .now, firstName: Self.firstName, firstEver: firstEver))
+                self.say(FoxReactionMapper.greeting(now: .now, firstName: Self.firstName, firstEver: firstEver))
             }
         }
     }
@@ -170,13 +233,41 @@ final class FoxCompanion: IslandCompanion {
         if signal != lastMusic { noticeMusic(signal) }
         // With music reactions off, the fox doesn't dance either.
         let dances = settings.isFoxReactionEnabled(.media)
+        // AI agents, from the island's live activities (never the agents
+        // themselves): working while active, done when completed.
+        let agents = island.liveActivities.values.filter { $0.indicator == .aiTasks }
+        let agentWorking = agents.contains { $0.state == .active }
+        let agentDone = agents.contains { $0.state == .completed }
+        let agentsWatched = settings.isFoxReactionEnabled(.agents)
+        if agentWorking != agentWasWorking || agentDone != agentWasDone {
+            noticeAgents(working: agentWorking, done: agentDone)
+        }
         return FoxWorld(
             island: state,
             islandHalfWidth: island.layout.size.width / 2,
             canvasHalfWidth: IslandController.canvasSize.width / 2,
             isMusicPlaying: dances && signal.isPlaying,
-            tempoBPM: signal.tempoBPM
+            tempoBPM: signal.tempoBPM,
+            isFocusing: settings.isFoxReactionEnabled(.focus) && isFocusing(),
+            isAgentWorking: agentsWatched && agentWorking,
+            isCharging: settings.isFoxReactionEnabled(.power) && isCharging,
+            isMacAway: settings.foxIdleStyle.awayDelay.map { macIdleSeconds >= $0 } ?? false,
+            personality: settings.foxPersonality,
+            idleStyle: settings.foxIdleStyle,
+            intensity: settings.foxIntensity
         )
+    }
+
+    /// Notices an AI agent starting (curious) and finishing (celebrates),
+    /// from the AI Agents live activity's own state.
+    private func noticeAgents(working: Bool, done: Bool) {
+        defer { agentWasWorking = working; agentWasDone = done }
+        guard isActive, settings.isFoxReactionEnabled(.agents) else { return }
+        if done, !agentWasDone {
+            say(FoxReaction(kind: .agentDone, message: "Done!", symbol: "checkmark.circle.fill", tone: .positive))
+        } else if working, !agentWasWorking {
+            say(FoxReaction(kind: .agentStarted, symbol: "sparkles"))
+        }
     }
 }
 

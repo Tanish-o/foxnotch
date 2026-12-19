@@ -31,7 +31,7 @@ final class CalendarService {
 
     @ObservationIgnored private let store = EKEventStore()
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
-    @ObservationIgnored private var refreshTimer: Timer?
+    private static let clockKey = "calendar.refresh"
     @ObservationIgnored var daysAhead: Int = 7
     @ObservationIgnored private var lastReload: Date = .distantPast
 
@@ -47,12 +47,9 @@ final class CalendarService {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.reload() }
         })
-        // Drop events that have ended, and pick up the next day's events.
-        let timer = Timer(timeInterval: 5 * 60, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.reload() }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        refreshTimer = timer
+        // Drop events that have ended, and pick up the next day's events,
+        // on the shared background clock (one timer for all slow checks).
+        CoarseClock.shared.schedule(Self.clockKey, every: 5 * 60) { [weak self] in self?.reload() }
         reload()
         logDiagnostics()
     }
@@ -76,8 +73,7 @@ final class CalendarService {
     func stop() {
         observers.forEach { NotificationCenter.default.removeObserver($0); NSWorkspace.shared.notificationCenter.removeObserver($0) }
         observers.removeAll()
-        refreshTimer?.invalidate()
-        refreshTimer = nil
+        CoarseClock.shared.cancel(Self.clockKey)
         events = []
     }
 

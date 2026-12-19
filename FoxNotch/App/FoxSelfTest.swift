@@ -27,6 +27,7 @@ enum FoxSelfTest {
         positioning()
         queue()
         everyReaction()
+        moods()
         companion(defaults: defaults)
         greeting(defaults: defaults)
         settingsPersistence(defaults: defaults)
@@ -172,6 +173,50 @@ enum FoxSelfTest {
         brain.react(FoxReaction(kind: .criticalBattery, message: "Plug me in!"), now: t)
         run(brain, from: &t, seconds: 0.1, world: world())
         check(brain.currentReaction?.kind == .criticalBattery, "critical battery cuts in straight away")
+    }
+
+    // MARK: - Moods, AI agents, idle, personality
+
+    private static func moods() {
+        let planner = FoxPlanner()
+        var w = world()
+        w.isAgentWorking = true
+        check(planner.situation(for: w) == .working, "an AI agent working: the fox watches")
+        w.isMusicPlaying = true
+        check(planner.situation(for: w) == .music, "music still wins over watching")
+        w = world()
+        w.isMacAway = true
+        check(planner.situation(for: w) == .away, "nobody at the Mac: it curls up")
+        w.island = .expanded
+        check(planner.situation(for: w) == .makeRoom, "the open island always comes first")
+
+        let brain = FoxBrain()
+        var now = Date()
+        var working = world()
+        working.isAgentWorking = true
+        run(brain, from: &now, seconds: 4, world: working)
+        check(brain.mood == .working && working.isClear(brain.body.pose.x), "watching beside the island, mood working")
+        var away = world()
+        away.isMacAway = true
+        run(brain, from: &now, seconds: 12, world: away)
+        check(brain.mood == .sleeping, "away from the Mac: sleeping")
+        brain.react(FoxReaction(kind: .agentDone, message: "Done!", tone: .positive), now: now)
+        run(brain, from: &now, seconds: 1, world: world())
+        check(brain.currentReaction?.kind == .agentDone && brain.mood == .celebrating, "a finished task: celebrating")
+
+        var calm = world()
+        calm.intensity = .calm
+        run(brain, from: &now, seconds: 0.2, world: calm)
+        check(brain.frameInterval >= 1.0 / 20 - 0.0001, "calm intensity draws at most 20 fps")
+
+        var shy = world(); shy.personality = .shy
+        var playful = world(); playful.personality = .playful; playful.intensity = .lively
+        check(FoxPlanner.RoamOdds(shy).walk < FoxPlanner.RoamOdds(world()).walk
+              && FoxPlanner.RoamOdds(world()).walk < FoxPlanner.RoamOdds(playful).walk, "shy wanders least, playful most")
+        check(FoxPlanner.RoamOdds(shy).hop == 0 && FoxPlanner.RoamOdds(playful).hop > 0, "only a playful fox hops for joy")
+        check(FoxIdleStyle.awake.napDelay == nil && FoxIdleStyle.awake.awayDelay == nil, "Stays awake never naps")
+        check(FoxReaction(kind: .agentDone).cooldown >= 60 && FoxReaction(kind: .agentStarted).cooldown >= 60,
+              "AI reactions are occasional, not every turn")
     }
 
     // MARK: - Companion: events, music, settings

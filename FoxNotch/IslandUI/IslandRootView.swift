@@ -19,7 +19,8 @@ struct IslandRootView: View {
         let blendsWithNotch = !floating && (controller.mode == .idle || controller.mode.isCollapsedLive)
 
         ZStack(alignment: .top) {
-            IslandGlowView(layout: layout, floating: floating, intensity: settings.glowIntensity)
+            IslandGlowView(layout: layout, floating: floating, intensity: settings.glowIntensity, mood: controller.mood,
+                           animation: controller.animation)
 
             shape
                 .fill(blendsWithNotch ? Color.black : Theme.surface)

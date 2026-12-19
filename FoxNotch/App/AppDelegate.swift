@@ -61,6 +61,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         registry.register(FileTransferFeature(settings: settings, activities: activities))
         registry.register(AIUsageFeature(settings: settings, activities: activities))
         registry.register(SystemStatsFeature(settings: settings))
+        let focus = FocusFeature(settings: settings, activities: activities)
+        registry.register(focus)
 
         controller = IslandController(registry: registry, settings: settings)
         activities.attach(host: controller)
@@ -72,6 +74,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                             trackID: track?.trackID, title: track?.title)
         }
         island = IslandWindowController(controller: controller, settings: settings, companion: fox)
+        // The fox keeps quiet company during focus and reacts when a
+        // session ends; it hears only that, never the timer itself.
+        fox.isFocusing = { [weak focus] in focus?.isFocusing ?? false }
+        focus.onMoment = { [weak fox] moment in
+            guard case .finished(let outcome) = moment else { return }
+            switch outcome.kind {
+            case .focus: fox?.noticeFocus(.focusFinished(label: outcome.label))
+            case .shortBreak, .longBreak: fox?.noticeFocus(.breakFinished)
+            case .timer: fox?.noticeFocus(.timerFinished(label: outcome.label))
+            }
+        }
 
         // Mac system events (volume, brightness, power, battery, Wi-Fi,
         // Bluetooth) appear through the island's alert queue.

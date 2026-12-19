@@ -28,7 +28,7 @@ enum AppearanceMode: String, CaseIterable, Identifiable, Codable {
 
 /// Groups of Mac events FOX Companion can react to, each with a setting.
 enum FoxReactionCategory: String, CaseIterable, Identifiable, Codable {
-    case battery, power, devices, volume, brightness, media
+    case battery, power, devices, volume, brightness, media, focus, agents
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -38,6 +38,8 @@ enum FoxReactionCategory: String, CaseIterable, Identifiable, Codable {
         case .volume: "Volume"
         case .brightness: "Display brightness"
         case .media: "Music"
+        case .focus: "Focus timer"
+        case .agents: "AI agents"
         }
     }
     var detail: String {
@@ -48,6 +50,8 @@ enum FoxReactionCategory: String, CaseIterable, Identifiable, Codable {
         case .volume: "Bounces when it gets louder, ducks when quieter, reacts to mute."
         case .brightness: "Looks up at the light or settles into the dim (bigger changes only)."
         case .media: "Dances while music plays, perks up at a new track, relaxes on pause."
+        case .focus: "Keeps quiet company during a focus session, cheers when it ends, perks up when a break is over."
+        case .agents: "Watches the island while an AI agent works, celebrates when a task finishes."
         }
     }
     var symbolName: String {
@@ -58,8 +62,60 @@ enum FoxReactionCategory: String, CaseIterable, Identifiable, Codable {
         case .volume: "speaker.wave.2.fill"
         case .brightness: "sun.max.fill"
         case .media: "music.note"
+        case .focus: "timer"
+        case .agents: "sparkles"
         }
     }
+}
+
+/// How the fox spends its quiet time (Settings › FOX Companion).
+enum FoxPersonality: String, CaseIterable, Identifiable, Codable {
+    case shy, balanced, playful
+    var id: String { rawValue }
+    var title: String { rawValue.capitalized }
+    var detail: String {
+        switch self {
+        case .shy: "Mostly sits close to the notch; few speech bubbles."
+        case .balanced: "Wanders, sits and looks around now and then."
+        case .playful: "Roams further, more often, with the odd happy hop."
+        }
+    }
+}
+
+/// When the fox naps.
+enum FoxIdleStyle: String, CaseIterable, Identifiable, Codable {
+    case napper, normal, awake
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .napper: "Naps often"
+        case .normal: "Normal"
+        case .awake: "Stays awake"
+        }
+    }
+    /// Quiet seconds (nothing happening in FOXNOTCH) before a nap.
+    var napDelay: ClosedRange<Double>? {
+        switch self {
+        case .napper: 35...60
+        case .normal: 75...130
+        case .awake: nil
+        }
+    }
+    /// Seconds without keyboard or mouse input before it curls up.
+    var awayDelay: Double? {
+        switch self {
+        case .napper: 60
+        case .normal: 180
+        case .awake: nil
+        }
+    }
+}
+
+/// How much the fox moves.
+enum FoxIntensity: String, CaseIterable, Identifiable, Codable {
+    case calm, normal, lively
+    var id: String { rawValue }
+    var title: String { rawValue.capitalized }
 }
 
 enum IslandSize: String, CaseIterable, Identifiable, Codable {
@@ -172,6 +228,10 @@ final class AppSettings {
     // Features
     private(set) var disabledFeatures: Set<String> { didSet { defaults.set(Array(disabledFeatures), forKey: Key.disabledFeatures) } }
     var calendarDaysAhead: Int { didSet { defaults.set(calendarDaysAhead, forKey: Key.calendarDaysAhead) } }
+    /// The user's order of the island's views (Apps tiles, header buttons,
+    /// swiping), as feature ids. Empty is the default (registration) order;
+    /// features missing from it keep their default place after the others.
+    var featureOrder: [String] { didSet { defaults.set(featureOrder, forKey: Key.featureOrder) } }
     var foxCompanionEnabled: Bool { didSet { defaults.set(foxCompanionEnabled, forKey: Key.foxCompanionEnabled) } }
     /// Opt-in features (off until the user switches them on): those that
     /// need an API key or folder access. Stored as the set switched *on*.
@@ -205,6 +265,33 @@ final class AppSettings {
     var aiTaskLogMonitoring: Bool { didSet { defaults.set(aiTaskLogMonitoring, forKey: Key.aiTaskLogMonitoring) } }
     /// Also post a macOS notification when an agent finishes (opt-in).
     var aiTaskSystemNotifications: Bool { didSet { defaults.set(aiTaskSystemNotifications, forKey: Key.aiTaskSystemNotifications) } }
+
+    // Focus timer (minutes; Settings › Activities)
+    var focusMinutes: Int { didSet { defaults.set(focusMinutes, forKey: Key.focusMinutes) } }
+    var focusShortBreakMinutes: Int { didSet { defaults.set(focusShortBreakMinutes, forKey: Key.focusShortBreakMinutes) } }
+    var focusLongBreakMinutes: Int { didSet { defaults.set(focusLongBreakMinutes, forKey: Key.focusLongBreakMinutes) } }
+    /// Focus rounds before a long break.
+    var focusRounds: Int { didSet { defaults.set(focusRounds, forKey: Key.focusRounds) } }
+    /// Start the suggested next session (break or focus) by itself.
+    var focusAutoContinue: Bool { didSet { defaults.set(focusAutoContinue, forKey: Key.focusAutoContinue) } }
+    var focusSound: Bool { didSet { defaults.set(focusSound, forKey: Key.focusSound) } }
+    /// Cover the screens with the countdown during breaks (A48).
+    var focusBreakScreen: Bool { didSet { defaults.set(focusBreakScreen, forKey: Key.focusBreakScreen) } }
+    /// A soft tick in each of the last three seconds of a session.
+    var focusCountdownSound: Bool { didSet { defaults.set(focusCountdownSound, forKey: Key.focusCountdownSound) } }
+    var focusBreakStyle: FocusBreakStyle { didSet { defaults.set(focusBreakStyle.rawValue, forKey: Key.focusBreakStyle) } }
+    /// Master switch for distraction control during focus sessions (A49;
+    /// off by default: it hides other apps).
+    var focusDistractionControl: Bool { didSet { defaults.set(focusDistractionControl, forKey: Key.focusDistractionControl) } }
+    /// Focus profiles (A49). The lengths above only seed Custom now.
+    var focusProfiles: [FocusProfile] {
+        didSet {
+            if let data = try? JSONEncoder().encode(focusProfiles) { defaults.set(data, forKey: Key.focusProfiles) }
+        }
+    }
+    var focusProfileID: String { didSet { defaults.set(focusProfileID, forKey: Key.focusProfileID) } }
+    /// Also post a macOS notification when a session ends (off by default).
+    var focusSystemNotifications: Bool { didSet { defaults.set(focusSystemNotifications, forKey: Key.focusSystemNotifications) } }
     /// The AI agent picked in the island (shown in the collapsed island).
     var aiSelectedAgent: String? { didSet { defaults.set(aiSelectedAgent, forKey: Key.aiSelectedAgent) } }
     /// Seconds between score refreshes while a followed match is live.
@@ -263,6 +350,8 @@ final class AppSettings {
 
     // Appearance
     var glowIntensity: Double { didSet { defaults.set(glowIntensity, forKey: Key.glowIntensity) } }
+    /// The glow reacts to what the Mac is doing (A50).
+    var reactiveIsland: Bool { didSet { defaults.set(reactiveIsland, forKey: Key.reactiveIsland) } }
     var islandSize: IslandSize { didSet { defaults.set(islandSize.rawValue, forKey: Key.islandSize) } }
     var animationStyle: AnimationStyle { didSet { defaults.set(animationStyle.rawValue, forKey: Key.animationStyle) } }
     /// Distance below the top edge for the floating island on Macs without a notch.
@@ -276,6 +365,11 @@ final class AppSettings {
     /// The fox holds still (no animation, no reactions) while it stays on
     /// screen. Toggled from the fox's right-click menu.
     var foxAnimationsPaused: Bool { didSet { defaults.set(foxAnimationsPaused, forKey: Key.foxAnimationsPaused) } }
+    var foxPersonality: FoxPersonality { didSet { defaults.set(foxPersonality.rawValue, forKey: Key.foxPersonality) } }
+    var foxIdleStyle: FoxIdleStyle { didSet { defaults.set(foxIdleStyle.rawValue, forKey: Key.foxIdleStyle) } }
+    var foxIntensity: FoxIntensity { didSet { defaults.set(foxIntensity.rawValue, forKey: Key.foxIntensity) } }
+    /// Short messages beside the fox (critical battery always shows).
+    var foxBubbles: Bool { didSet { defaults.set(foxBubbles, forKey: Key.foxBubbles) } }
     /// Reaction groups switched off (all on by default).
     private(set) var disabledFoxReactions: Set<String> { didSet { defaults.set(Array(disabledFoxReactions), forKey: Key.disabledFoxReactions) } }
 
@@ -313,16 +407,29 @@ final class AppSettings {
             Key.aiClaudeLiveLimits: true,
             Key.aiTaskLogMonitoring: true,
             Key.aiTaskSystemNotifications: false,
+            Key.focusMinutes: 25,
+            Key.focusShortBreakMinutes: 5,
+            Key.focusLongBreakMinutes: 15,
+            Key.focusRounds: 4,
+            Key.focusAutoContinue: false,
+            Key.focusSound: true,
+            Key.focusBreakScreen: true,
+            Key.focusCountdownSound: false,
+            Key.focusBreakStyle: FocusBreakStyle.system.rawValue,
+            Key.focusDistractionControl: false,
+            Key.focusSystemNotifications: false,
             Key.sportsRefreshInterval: 180.0,
             Key.transfersFolderPath: "",
             Key.replaceVolumeIndicator: true,
             Key.replaceBrightnessIndicator: true,
             Key.glowIntensity: 0.7,
+            Key.reactiveIsland: true,
             Key.islandSize: IslandSize.medium.rawValue,
             Key.animationStyle: AnimationStyle.fluid.rawValue,
             Key.floatingIslandOffset: 0.0,
             Key.appearanceMode: AppearanceMode.dark.rawValue,
             Key.foxGreetingEnabled: true,
+            Key.foxBubbles: true,
             Key.expandOnHover: true,
             Key.collapseDelay: 0.5,
             Key.statsRefreshInterval: 2.0,
@@ -341,6 +448,7 @@ final class AppSettings {
         displayChoice = DisplayChoice(rawValue: defaults.string(forKey: Key.displayChoice) ?? "") ?? .automatic
         disabledFeatures = Set(defaults.stringArray(forKey: Key.disabledFeatures) ?? [])
         calendarDaysAhead = defaults.integer(forKey: Key.calendarDaysAhead)
+        featureOrder = defaults.stringArray(forKey: Key.featureOrder) ?? []
         foxCompanionEnabled = defaults.bool(forKey: Key.foxCompanionEnabled)
         enabledOptInFeatures = Set(defaults.stringArray(forKey: Key.enabledOptInFeatures) ?? [])
         aiUsageCompact = defaults.bool(forKey: Key.aiUsageCompact)
@@ -350,6 +458,28 @@ final class AppSettings {
         aiClaudeLiveLimits = defaults.bool(forKey: Key.aiClaudeLiveLimits)
         aiTaskLogMonitoring = defaults.bool(forKey: Key.aiTaskLogMonitoring)
         aiTaskSystemNotifications = defaults.bool(forKey: Key.aiTaskSystemNotifications)
+        focusMinutes = defaults.integer(forKey: Key.focusMinutes)
+        focusShortBreakMinutes = defaults.integer(forKey: Key.focusShortBreakMinutes)
+        focusLongBreakMinutes = defaults.integer(forKey: Key.focusLongBreakMinutes)
+        focusRounds = defaults.integer(forKey: Key.focusRounds)
+        focusAutoContinue = defaults.bool(forKey: Key.focusAutoContinue)
+        focusSound = defaults.bool(forKey: Key.focusSound)
+        focusBreakScreen = defaults.bool(forKey: Key.focusBreakScreen)
+        focusCountdownSound = defaults.bool(forKey: Key.focusCountdownSound)
+        focusBreakStyle = FocusBreakStyle(rawValue: defaults.string(forKey: Key.focusBreakStyle) ?? "") ?? .system
+        focusDistractionControl = defaults.bool(forKey: Key.focusDistractionControl)
+        if let data = defaults.data(forKey: Key.focusProfiles),
+           let saved = try? JSONDecoder().decode([FocusProfile].self, from: data), !saved.isEmpty {
+            focusProfiles = saved
+        } else {
+            focusProfiles = FocusProfile.builtIns(custom: (
+                focus: defaults.integer(forKey: Key.focusMinutes), shortBreak: defaults.integer(forKey: Key.focusShortBreakMinutes),
+                longBreak: defaults.integer(forKey: Key.focusLongBreakMinutes), rounds: defaults.integer(forKey: Key.focusRounds),
+                autoContinue: defaults.bool(forKey: Key.focusAutoContinue), breakScreen: defaults.bool(forKey: Key.focusBreakScreen)
+            ))
+        }
+        focusProfileID = defaults.string(forKey: Key.focusProfileID) ?? ""
+        focusSystemNotifications = defaults.bool(forKey: Key.focusSystemNotifications)
         sportsRefreshInterval = defaults.double(forKey: Key.sportsRefreshInterval)
         transfersFolderPath = defaults.string(forKey: Key.transfersFolderPath) ?? ""
         statsRefreshInterval = defaults.double(forKey: Key.statsRefreshInterval)
@@ -369,6 +499,7 @@ final class AppSettings {
         replaceVolumeIndicator = defaults.bool(forKey: Key.replaceVolumeIndicator)
         replaceBrightnessIndicator = defaults.bool(forKey: Key.replaceBrightnessIndicator)
         glowIntensity = defaults.double(forKey: Key.glowIntensity)
+        reactiveIsland = defaults.bool(forKey: Key.reactiveIsland)
         islandSize = IslandSize(rawValue: defaults.string(forKey: Key.islandSize) ?? "") ?? .medium
         animationStyle = AnimationStyle(rawValue: defaults.string(forKey: Key.animationStyle) ?? "") ?? .fluid
         floatingIslandOffset = defaults.double(forKey: Key.floatingIslandOffset)
@@ -376,6 +507,10 @@ final class AppSettings {
         foxGreetingEnabled = defaults.bool(forKey: Key.foxGreetingEnabled)
         foxAnimationsPaused = defaults.bool(forKey: Key.foxAnimationsPaused)
         disabledFoxReactions = Set(defaults.stringArray(forKey: Key.disabledFoxReactions) ?? [])
+        foxPersonality = FoxPersonality(rawValue: defaults.string(forKey: Key.foxPersonality) ?? "") ?? .balanced
+        foxIdleStyle = FoxIdleStyle(rawValue: defaults.string(forKey: Key.foxIdleStyle) ?? "") ?? .normal
+        foxIntensity = FoxIntensity(rawValue: defaults.string(forKey: Key.foxIntensity) ?? "") ?? .normal
+        foxBubbles = defaults.bool(forKey: Key.foxBubbles)
         expandOnHover = defaults.bool(forKey: Key.expandOnHover)
         collapseDelay = defaults.double(forKey: Key.collapseDelay)
         startView = IslandStartView(rawValue: defaults.string(forKey: Key.startView) ?? "")
@@ -389,6 +524,89 @@ final class AppSettings {
         } else {
             shortcuts = ShortcutAction.defaults
         }
+    }
+
+    /// Keys "Reset All Settings" leaves alone: onboarding progress and
+    /// one-time migration markers (not preferences).
+    private static let keptOnReset: Set<String> = [
+        Key.onboardingCompleted, Key.navigationHintsShown, Key.navigationHintLearned, Key.noticesMigrated,
+    ]
+
+    /// Puts every preference back to its default, live (everything that
+    /// observes settings follows at once; no relaunch). Home layouts, API
+    /// keys in the Keychain, agent hook connections, a running Focus
+    /// session and macOS permissions are not settings and are kept.
+    func resetAll() {
+        for key in Key.all where !Self.keptOnReset.contains(key) {
+            defaults.removeObject(forKey: key)
+        }
+        let fresh = AppSettings(defaults: defaults)
+        func take<T: Equatable>(_ keyPath: ReferenceWritableKeyPath<AppSettings, T>) {
+            if self[keyPath: keyPath] != fresh[keyPath: keyPath] { self[keyPath: keyPath] = fresh[keyPath: keyPath] }
+        }
+        take(\.isEnabled)
+        take(\.autoCheckForUpdates)
+        take(\.displayChoice)
+        take(\.disabledFeatures)
+        take(\.calendarDaysAhead)
+        take(\.featureOrder)
+        take(\.foxCompanionEnabled)
+        take(\.enabledOptInFeatures)
+        take(\.aiUsageCompact)
+        take(\.aiTaskSummaries)
+        take(\.aiSelectedAgent)
+        take(\.aiLocalUsageHistory)
+        take(\.aiClaudeLiveLimits)
+        take(\.aiTaskLogMonitoring)
+        take(\.aiTaskSystemNotifications)
+        take(\.focusMinutes)
+        take(\.focusShortBreakMinutes)
+        take(\.focusLongBreakMinutes)
+        take(\.focusRounds)
+        take(\.focusAutoContinue)
+        take(\.focusSound)
+        take(\.focusBreakScreen)
+        take(\.focusCountdownSound)
+        take(\.focusBreakStyle)
+        take(\.focusDistractionControl)
+        take(\.focusProfiles)
+        take(\.focusProfileID)
+        take(\.focusSystemNotifications)
+        take(\.sportsRefreshInterval)
+        take(\.transfersFolderPath)
+        take(\.statsRefreshInterval)
+        take(\.saveEnergyInLowPowerMode)
+        take(\.activityAutoSwitch)
+        take(\.activityStackIndicators)
+        take(\.activityAntiFlickerSeconds)
+        take(\.activityCompletedTTL)
+        take(\.activityCategoryPriorities)
+        take(\.disabledActivityCategories)
+        take(\.disabledNotices)
+        take(\.disabledIndicators)
+        take(\.onlyCriticalNotices)
+        take(\.mutedDevices)
+        take(\.showDeviceDisconnects)
+        take(\.deviceRepeatInterval)
+        take(\.replaceVolumeIndicator)
+        take(\.replaceBrightnessIndicator)
+        take(\.glowIntensity)
+        take(\.reactiveIsland)
+        take(\.islandSize)
+        take(\.animationStyle)
+        take(\.floatingIslandOffset)
+        take(\.appearanceMode)
+        take(\.foxGreetingEnabled)
+        take(\.foxAnimationsPaused)
+        take(\.disabledFoxReactions)
+        take(\.foxPersonality)
+        take(\.foxIdleStyle)
+        take(\.foxIntensity)
+        take(\.foxBubbles)
+        take(\.expandOnHover)
+        take(\.collapseDelay)
+        take(\.startView)
+        take(\.shortcuts)
     }
 
     /// Features that start switched off: they need an API key or access to
@@ -504,6 +722,79 @@ final class AppSettings {
         }
     }
 
+    /// `ids` (in their default order) sorted into the user's order: ids in
+    /// `featureOrder` first, in that order; the rest after, in default order.
+    func ordered(_ ids: [String]) -> [String] {
+        Self.ordered(ids, by: featureOrder)
+    }
+
+    static func ordered(_ ids: [String], by order: [String]) -> [String] {
+        guard !order.isEmpty else { return ids }
+        let rank = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        return ids.enumerated()
+            .sorted { (rank[$0.element] ?? order.count + $0.offset, $0.offset) < (rank[$1.element] ?? order.count + $1.offset, $1.offset) }
+            .map(\.element)
+    }
+
+    /// Saves a new order for the given visible ids. Ids not shown (switched
+    /// off) keep their relative place, so switching them on again doesn't
+    /// jump them to the end.
+    func setFeatureOrder(visible: [String], all: [String]) {
+        let current = ordered(all)
+        let shown = Set(visible)
+        var queue = visible[...]
+        featureOrder = current.map { shown.contains($0) ? (queue.popFirst() ?? $0) : $0 }
+    }
+
+    func resetFeatureOrder() { featureOrder = [] }
+
+    // MARK: Focus profiles
+
+    /// The selected Focus profile (the Custom one, or the first, if the
+    /// saved choice is gone).
+    var focusProfile: FocusProfile {
+        focusProfiles.first { $0.id.uuidString == focusProfileID }
+            ?? focusProfiles.first { $0.name == "Custom" }
+            ?? focusProfiles.first
+            ?? FocusProfile(name: "Custom", symbol: "slider.horizontal.3", focus: 25, shortBreak: 5, longBreak: 15, rounds: 4)
+    }
+
+    func selectFocusProfile(_ id: UUID) { focusProfileID = id.uuidString }
+
+    /// Changes one profile in place (and saves).
+    func updateFocusProfile(_ id: UUID, _ change: (inout FocusProfile) -> Void) {
+        guard let index = focusProfiles.firstIndex(where: { $0.id == id }) else { return }
+        var profile = focusProfiles[index]
+        change(&profile)
+        if profile != focusProfiles[index] { focusProfiles[index] = profile }
+    }
+
+    /// A copy of `id` (or of the selected profile), selected.
+    @discardableResult
+    func duplicateFocusProfile(_ id: UUID) -> UUID? {
+        guard let source = focusProfiles.first(where: { $0.id == id }) else { return nil }
+        var copy = source
+        copy.id = UUID()
+        copy.name = Self.uniqueName(source.name + " copy", among: focusProfiles.map(\.name))
+        copy.symbol = "slider.horizontal.3"
+        focusProfiles.append(copy)
+        focusProfileID = copy.id.uuidString
+        return copy.id
+    }
+
+    /// Deletes a profile (never the last one).
+    func deleteFocusProfile(_ id: UUID) {
+        guard focusProfiles.count > 1 else { return }
+        focusProfiles.removeAll { $0.id == id }
+    }
+
+    private static func uniqueName(_ base: String, among names: [String]) -> String {
+        guard names.contains(base) else { return base }
+        var n = 2
+        while names.contains("\(base) \(n)") { n += 1 }
+        return "\(base) \(n)"
+    }
+
     func isFoxReactionEnabled(_ category: FoxReactionCategory) -> Bool {
         !disabledFoxReactions.contains(category.rawValue)
     }
@@ -576,6 +867,7 @@ final class AppSettings {
         static let displayChoice = "displayChoice"
         static let disabledFeatures = "disabledFeatures"
         static let calendarDaysAhead = "calendarDaysAhead"
+        static let featureOrder = "featureOrder"
         static let foxCompanionEnabled = "foxCompanionEnabled"
         static let enabledOptInFeatures = "enabledOptInFeatures"
         static let legacyAIUsageAlerts = "aiUsageAlerts"
@@ -587,6 +879,19 @@ final class AppSettings {
         static let aiClaudeLiveLimits = "aiClaudeLiveLimits"
         static let aiTaskLogMonitoring = "aiTaskLogMonitoring"
         static let aiTaskSystemNotifications = "aiTaskSystemNotifications"
+        static let focusMinutes = "focusMinutes"
+        static let focusShortBreakMinutes = "focusShortBreakMinutes"
+        static let focusLongBreakMinutes = "focusLongBreakMinutes"
+        static let focusRounds = "focusRounds"
+        static let focusAutoContinue = "focusAutoContinue"
+        static let focusSound = "focusSound"
+        static let focusBreakScreen = "focusBreakScreen"
+        static let focusCountdownSound = "focusCountdownSound"
+        static let focusBreakStyle = "focusBreakStyle"
+        static let focusDistractionControl = "focusDistractionControl"
+        static let focusProfiles = "focusProfiles"
+        static let focusProfileID = "focusProfileID"
+        static let focusSystemNotifications = "focusSystemNotifications"
         static let sportsRefreshInterval = "sportsRefreshInterval"
         static let legacySportsHighlights = "sportsHighlights"
         static let transfersFolderPath = "transfersFolderPath"
@@ -613,6 +918,7 @@ final class AppSettings {
         static let replaceVolumeIndicator = "replaceVolumeIndicator"
         static let replaceBrightnessIndicator = "replaceBrightnessIndicator"
         static let glowIntensity = "glowIntensity"
+        static let reactiveIsland = "reactiveIsland"
         static let islandSize = "islandSize"
         static let animationStyle = "animationStyle"
         static let floatingIslandOffset = "floatingIslandOffset"
@@ -620,8 +926,86 @@ final class AppSettings {
         static let foxGreetingEnabled = "foxGreetingEnabled"
         static let foxAnimationsPaused = "foxAnimationsPaused"
         static let disabledFoxReactions = "disabledFoxReactions"
+        static let foxPersonality = "foxPersonality"
+        static let foxIdleStyle = "foxIdleStyle"
+        static let foxIntensity = "foxIntensity"
+        static let foxBubbles = "foxBubbles"
         static let expandOnHover = "expandOnHover"
         static let collapseDelay = "collapseDelay"
         static let shortcuts = "shortcuts"
+
+        static let all: [String] = [
+            isEnabled,
+            autoCheckForUpdates,
+            displayChoice,
+            disabledFeatures,
+            calendarDaysAhead,
+            featureOrder,
+            foxCompanionEnabled,
+            enabledOptInFeatures,
+            legacyAIUsageAlerts,
+            aiUsageCompact,
+            aiTaskSummaries,
+            legacyAITaskPopups,
+            aiSelectedAgent,
+            aiLocalUsageHistory,
+            aiClaudeLiveLimits,
+            aiTaskLogMonitoring,
+            aiTaskSystemNotifications,
+            focusMinutes,
+            focusShortBreakMinutes,
+            focusLongBreakMinutes,
+            focusRounds,
+            focusAutoContinue,
+            focusSound,
+            focusBreakScreen,
+            focusCountdownSound,
+            focusBreakStyle,
+            focusDistractionControl,
+            focusProfiles,
+            focusProfileID,
+            focusSystemNotifications,
+            sportsRefreshInterval,
+            legacySportsHighlights,
+            transfersFolderPath,
+            statsRefreshInterval,
+            saveEnergyInLowPowerMode,
+            activityAutoSwitch,
+            activityStackIndicators,
+            activityAntiFlickerSeconds,
+            activityCompletedTTL,
+            activityCategoryPriorities,
+            disabledActivityCategories,
+            legacyDisabledSystemEvents,
+            disabledNotices,
+            disabledIndicators,
+            noticesMigrated,
+            onlyCriticalNotices,
+            mutedDevices,
+            showDeviceDisconnects,
+            deviceRepeatInterval,
+            startView,
+            onboardingCompleted,
+            navigationHintsShown,
+            navigationHintLearned,
+            replaceVolumeIndicator,
+            replaceBrightnessIndicator,
+            glowIntensity,
+            reactiveIsland,
+            islandSize,
+            animationStyle,
+            floatingIslandOffset,
+            appearanceMode,
+            foxGreetingEnabled,
+            foxAnimationsPaused,
+            disabledFoxReactions,
+            foxPersonality,
+            foxIdleStyle,
+            foxIntensity,
+            foxBubbles,
+            expandOnHover,
+            collapseDelay,
+            shortcuts,
+        ]
     }
 }

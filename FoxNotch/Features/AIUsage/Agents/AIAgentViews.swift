@@ -1,50 +1,84 @@
 import SwiftUI
 
-/// Provider cards side by side: two share the width, more scroll
-/// horizontally at a fixed width. Tapping a card selects it (it's then the
-/// one shown in the collapsed island) and flips it to its details.
-struct AIProviderGrid<Extra: View>: View {
+/// Compact provider tiles in a widget-style grid: three per row, six
+/// visible at once (more scroll). A tile shows only the essentials; clicking
+/// it selects the provider (shown in the collapsed island) and expands it in
+/// place with every usage window, reset times, account details and
+/// explanations. API-key providers get the same tile and expansion.
+struct AIProviderGrid<ExtraTile: View, ExtraDetail: View>: View {
     let service: AIAgentUsageService
     let selectedID: String?
     let select: (String) -> Void
-    /// Extra cards after the providers (API-key providers).
-    var extraCount = 0
-    @ViewBuilder var extra: () -> Extra
+    /// API-key providers after the agents, by id.
+    var extraIDs: [String] = []
+    @ViewBuilder var extraTile: (String) -> ExtraTile
+    @ViewBuilder var extraDetail: (String) -> ExtraDetail
 
-    @State private var detailID: String?
+    static var spacing: CGFloat { 6 }
+    static var columns: Int { 3 }
+    static var tileHeight: CGFloat { 76 }
+    static var visibleRows: Int { 2 }
 
-    static var cardWidth: CGFloat { 200 }
+    /// Height for `count` tiles, or for one expanded provider.
+    static func height(count: Int, expanded: Bool, history: CGFloat) -> CGFloat {
+        if expanded { return 172 + history }
+        let rows = min(visibleRows, max(1, (count + columns - 1) / columns))
+        return CGFloat(rows) * tileHeight + CGFloat(rows - 1) * spacing
+    }
 
     var body: some View {
-        let count = service.cards.count + extraCount
-        GeometryReader { geo in
-            let spacing: CGFloat = 8
-            let fits = count <= 3
-            let width = fits ? (geo.size.width - spacing * CGFloat(max(count - 1, 0))) / CGFloat(max(count, 1)) : Self.cardWidth
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: spacing) {
-                    ForEach(service.cards) { card in
-                        AIProviderCardView(
-                            card: card,
-                            service: service,
-                            isSelected: card.id == selectedID,
-                            showsDetails: detailID == card.id
-                        )
-                        .frame(width: width, height: geo.size.height)
-                        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        let allIDs = service.cards.map(\.id) + extraIDs
+        if let id = service.expandedCardID, allIDs.contains(id) {
+            expanded(id)
+                .transition(.opacity.combined(with: .scale(scale: 0.97)))
+        } else {
+            grid
+                .transition(.opacity)
+        }
+    }
+
+    private var grid: some View {
+        let count = service.cards.count + extraIDs.count
+        return ScrollView(.vertical, showsIndicators: false) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Self.spacing), count: Self.columns),
+                      spacing: Self.spacing) {
+                ForEach(service.cards) { card in
+                    AIProviderCardView(card: card, service: service, isSelected: card.id == selectedID, style: .tile)
+                        .frame(height: Self.tileHeight)
+                        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .onTapGesture {
                             select(card.id)
-                            withAnimation(.smooth(duration: 0.25)) {
-                                detailID = detailID == card.id ? nil : card.id
-                            }
+                            expand(card.id)
                         }
-                    }
-                    extra()
-                        .frame(width: width, height: geo.size.height)
+                }
+                ForEach(extraIDs, id: \.self) { id in
+                    extraTile(id)
+                        .frame(height: Self.tileHeight)
+                        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .onTapGesture { expand(id) }
                 }
             }
-            .scrollDisabled(fits)
         }
+        .scrollDisabled(count <= Self.columns * Self.visibleRows)
+    }
+
+    @ViewBuilder
+    private func expanded(_ id: String) -> some View {
+        ZStack(alignment: .topTrailing) {
+            if let card = service.card(id) {
+                AIProviderCardView(card: card, service: service, isSelected: card.id == selectedID, style: .expanded)
+            } else {
+                extraDetail(id)
+            }
+            IslandIconButton(symbol: "xmark", size: 10, frame: 22, tint: Theme.secondaryText, help: "Back to all providers") {
+                expand(nil)
+            }
+            .padding(6)
+        }
+    }
+
+    private func expand(_ id: String?) {
+        withAnimation(.smooth(duration: 0.25)) { service.expandedCardID = id }
     }
 }
 
@@ -54,35 +88,149 @@ struct AIProviderCardView: View {
     let card: AIProviderCard
     let service: AIAgentUsageService
     let isSelected: Bool
-    let showsDetails: Bool
+    /// A compact tile in the grid, or the expanded provider.
+    enum Style { case tile, expanded }
+    var style: Style = .tile
 
     private var accent: Color { AIProviderStyle.accent(card.id) }
 
     var body: some View {
+        Group {
+            switch style {
+            case .tile: tile
+            case .expanded: expandedBody
+            }
+        }
+        .background(
+            RoundedRectangle(cornerRadius: style == .tile ? 12 : 14, style: .continuous)
+                .fill(Theme.card)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: style == .tile ? 12 : 14, style: .continuous)
+                .strokeBorder(isSelected ? accent.opacity(0.55) : Theme.wash(0.09), lineWidth: isSelected ? 1 : 0.75)
+        )
+        .animation(.smooth(duration: 0.25), value: isSelected)
+        .accessibilityElement(children: style == .tile ? .combine : .contain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityHint(style == .tile ? "Shows details" : "")
+    }
+
+    // MARK: Tile
+
+    /// Icon, name, running dot and the main figure; a bar; one short line.
+    private var tile: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                AIProviderIcon(card: card, accent: accent, size: 20)
+                Text(card.name)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Theme.primaryText)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                if card.isRunning {
+                    Circle().fill(ActivityTone.positive.color).frame(width: 5, height: 5)
+                        .help("Running")
+                }
+                Spacer(minLength: 2)
+                Text(tileFigure)
+                    .font(.system(size: 12.5, weight: .bold).monospacedDigit())
+                    .foregroundStyle(tightest.map { windowTint($0) } ?? Theme.secondaryText)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            if let window = tightest {
+                AIUsageBar(fraction: window.remainingPercent / 100, tint: windowTint(window))
+                    .opacity(isOutdated ? 0.55 : 1)
+            } else {
+                Capsule().fill(Theme.wash(0.06)).frame(height: 5)
+            }
+            HStack(spacing: 4) {
+                if isOutdated {
+                    Image(systemName: "clock.badge.exclamationmark")
+                        .foregroundStyle(ActivityTone.warning.color)
+                }
+                tileStatus
+            }
+            .font(.system(size: 9.5))
+            .foregroundStyle(Theme.tertiaryText)
+            .lineLimit(1)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 8)
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    /// The window with the least left: what matters most at a glance.
+    private var tightest: AIAgentUsage.Window? {
+        card.usage.usage?.windows.min { $0.remainingPercent < $1.remainingPercent }
+    }
+
+    private func windowTint(_ window: AIAgentUsage.Window) -> Color {
+        if window.usedPercent >= 100 { return ActivityTone.critical.color }
+        if window.usedPercent >= 90 { return ActivityTone.warning.color }
+        return accent
+    }
+
+    private var tileFigure: String {
+        if let window = tightest { return "\(Int(window.remainingPercent.rounded()))%" }
+        if let history = shownHistory { return AIUsageHistoryFormat.tokens(history.today.tokens.total) }
+        if let tokens = card.usage.usage?.lifetimeTokens { return AIUsageFormat.tokens(tokens) }
+        return "—"
+    }
+
+    @ViewBuilder
+    private var tileStatus: some View {
+        if let window = tightest {
+            if let reset = window.resetsAt {
+                TimelineView(.everyMinute) { _ in
+                    Text("\(window.label) · \(AIAgentFormat.reset(reset))")
+                }
+            } else {
+                Text("\(window.label) left")
+            }
+        } else if shownHistory != nil {
+            Text("Tokens today")
+        } else if card.usage.usage?.lifetimeTokens != nil {
+            Text("Tokens, all time")
+        } else {
+            Text(shortState)
+        }
+    }
+
+    /// A few words for a provider with no usage figures.
+    private var shortState: String {
+        switch card.usage {
+        case .loading: "Checking…"
+        case .waiting: "Waiting for usage"
+        case .needsConnection: "Not connected"
+        case .needsSignIn: "Signed out"
+        case .failed: "Unavailable"
+        case .notSupported: "No usage data"
+        case .loaded: "No limits"
+        }
+    }
+
+    // MARK: Expanded
+
+    /// Header; every window with its reset time beside the account details
+    /// and explanations; freshness.
+    private var expandedBody: some View {
         VStack(alignment: .leading, spacing: 8) {
             header
-            Group {
-                if showsDetails {
+                .padding(.trailing, 26)
+            HStack(alignment: .top, spacing: 14) {
+                usageSection
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                Rectangle().fill(Theme.wash(0.08)).frame(width: 0.75)
+                ScrollView(.vertical, showsIndicators: false) {
                     details
-                } else {
-                    usageSection
                 }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
             }
             .frame(maxHeight: .infinity, alignment: .top)
             footer
         }
         .padding(11)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(Theme.card)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(isSelected ? accent.opacity(0.55) : Theme.wash(0.09), lineWidth: isSelected ? 1 : 0.75)
-        )
-        .animation(.smooth(duration: 0.25), value: isSelected)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     // MARK: Header
@@ -159,7 +307,7 @@ struct AIProviderCardView: View {
     private var limitsSection: some View {
         if let usage = card.usage.usage, !usage.windows.isEmpty {
             VStack(alignment: .leading, spacing: 9) {
-                ForEach(usage.windows.prefix(shownHistory == nil ? 3 : 2), id: \.label) { window in
+                ForEach(usage.windows.prefix(shownHistory == nil ? 4 : 3), id: \.label) { window in
                     AIUsageWindowRow(window: window, accent: accent, dimmed: isOutdated)
                 }
             }
@@ -197,7 +345,7 @@ struct AIProviderCardView: View {
                 Text(usageMessage)
                     .font(.system(size: 9.5))
                     .foregroundStyle(Theme.tertiaryText)
-                    .lineLimit(shownHistory == nil ? 3 : 2)
+                    .lineLimit(shownHistory == nil ? 4 : 3)
                     .fixedSize(horizontal: false, vertical: true)
                 if case .needsConnection = card.usage {
                     Button("Connect") { service.connect(card.id) }
@@ -401,6 +549,7 @@ private struct AIUsageWindowRow: View {
 private struct AIProviderIcon: View {
     let card: AIProviderCard
     let accent: Color
+    var size: CGFloat = 26
 
     var body: some View {
         Group {
@@ -408,16 +557,16 @@ private struct AIProviderIcon: View {
                 Image(nsImage: NSWorkspace.shared.icon(forFile: app.installation.location.path))
                     .resizable()
                     .interpolation(.high)
-                    .frame(width: 24, height: 24)
+                    .frame(width: size - 2, height: size - 2)
             } else {
                 Image(systemName: card.symbolName)
-                    .font(.system(size: 12, weight: .bold))
+                    .font(.system(size: size * 0.46, weight: .bold))
                     .foregroundStyle(accent)
-                    .frame(width: 26, height: 26)
-                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(accent.opacity(0.16)))
+                    .frame(width: size, height: size)
+                    .background(RoundedRectangle(cornerRadius: size * 0.27, style: .continuous).fill(accent.opacity(0.16)))
             }
         }
-        .frame(width: 26, height: 26)
+        .frame(width: size, height: size)
     }
 }
 

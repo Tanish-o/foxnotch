@@ -87,6 +87,7 @@ enum ActivityCategory: String, CaseIterable, Identifiable, Codable, Sendable {
             case .aiTasks: return .interactive
             case .downloads: return .background
             case .sports: return .timeSensitive
+            case .focus: return .interactive
             }
         }
         switch featureID.rawValue {
@@ -96,6 +97,7 @@ enum ActivityCategory: String, CaseIterable, Identifiable, Codable, Sendable {
         case "transfers": return .background
         case "liveSports": return .timeSensitive
         case "systemStats": return .passive
+        case "focus": return .interactive
         default: return .background
         }
     }

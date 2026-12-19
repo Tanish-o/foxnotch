@@ -41,10 +41,27 @@ final class FoxBrain {
         reactions.submit(new, now: now, playing: reaction?.reaction)
     }
 
-    /// Seconds between frames for the current behaviour.
+    /// Seconds between frames for the current behaviour (calm intensity
+    /// caps motion at 20 fps).
     var frameInterval: TimeInterval {
-        if let reaction { return 1 / reaction.frameRate }
-        return 1 / (behaviour?.frameRate ?? FoxFrameRate.calm)
+        let rate = reaction?.frameRate ?? behaviour?.frameRate ?? FoxFrameRate.calm
+        return 1 / min(rate, maxFrameRate)
+    }
+    private var maxFrameRate: Double = FoxFrameRate.motion
+    private var lastWorld: FoxWorld?
+
+    /// How the fox feels right now, from what it is doing and why.
+    var mood: FoxMood {
+        if let kind = reaction?.reaction.kind { return FoxMood(reaction: kind) }
+        if body.pose.sleep > 0.5 { return .sleeping }
+        switch situation {
+        case .music?: return .music
+        case .working?: return .working
+        default: break
+        }
+        if lastWorld?.isFocusing == true { return .focused }
+        if lastWorld?.isCharging == true { return .charging }
+        return .idle
     }
 
     var behaviourName: String { reaction?.name ?? behaviour?.name ?? "none" }
@@ -63,6 +80,8 @@ final class FoxBrain {
         // fox jump across the screen.
         let dt = min(max(now.timeIntervalSince(lastStep ?? now), 0), 0.1)
         lastStep = now
+        lastWorld = world
+        maxFrameRate = world.intensity == .calm ? 20 : FoxFrameRate.motion
 
         // A reaction to a Mac event plays on top of the plan: it starts at
         // once (or cuts a less important one short), and the plan resumes
@@ -171,6 +190,22 @@ struct FoxTimelineSchedule: TimelineSchedule {
             let interval = mode == .lowFrequency ? 1.0 : min(brain.frameInterval * slowdown, max(brain.frameInterval, 0.25))
             next = date.addingTimeInterval(interval)
             return date
+        }
+    }
+}
+
+/// The fox's mood: a name for what it is doing, derived from real state
+/// (never shown as a fact about the Mac, only as the fox's own feeling).
+enum FoxMood: String, CaseIterable {
+    case idle, sleeping, happy, curious, working, music, charging, focused, celebrating, worried
+
+    init(reaction kind: FoxReaction.Kind) {
+        switch kind {
+        case .focusDone, .agentDone, .fullyCharged: self = .celebrating
+        case .greeting, .chargerConnected, .deviceConnected, .volumeUp, .unmuted, .brighter: self = .happy
+        case .agentStarted, .newTrack, .deviceDisconnected, .chargerDisconnected, .breakOver: self = .curious
+        case .lowBattery, .criticalBattery, .muted, .dimmer, .volumeDown: self = .worried
+        case .musicPaused: self = .idle
         }
     }
 }

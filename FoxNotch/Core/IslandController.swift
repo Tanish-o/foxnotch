@@ -316,6 +316,13 @@ final class IslandController: IslandHost {
         }
     }
 
+    /// The glow's mood (Smart Reactive Island; off: always neutral, the
+    /// original glow).
+    var mood: IslandMood {
+        guard settings.reactiveIsland else { return .neutral }
+        return IslandMood.resolve(mode: mode, alert: currentAlert, live: topLiveActivity?.activity)
+    }
+
     /// The island's frame in global screen coordinates, for hit testing.
     var islandFrame: CGRect {
         let size = layout.size

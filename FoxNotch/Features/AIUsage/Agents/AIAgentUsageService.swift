@@ -18,6 +18,9 @@ import AppKit
 final class AIAgentUsageService {
     private(set) var cards: [AIProviderCard] = []
     private(set) var hasDiscovered = false
+    /// The provider open in the AI Agents view (agent card or API-key
+    /// provider id); nil shows every provider's tile. Not saved.
+    var expandedCardID: String?
     /// Last time any provider reported usage successfully.
     private(set) var lastSuccess: Date?
     private(set) var isRefreshing = false

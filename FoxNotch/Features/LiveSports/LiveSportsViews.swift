@@ -107,7 +107,7 @@ struct LiveSportsExpandedView: View {
             IslandMessageView(
                 symbol: "key.fill",
                 title: "Add a sports API key",
-                message: "Live scores come from API-Football (football) and CricketData.org (cricket) with your own free key. Add it in Settings › Activities.",
+                message: "Live scores come from API-Football (football) and CricketData.org (cricket) with your own free key. Add it in Settings › Live Activities.",
                 actionTitle: "Settings",
                 action: { AppCommands.openSettings() }
             )

@@ -69,6 +69,7 @@ struct NotificationSettingsView: View {
                 noticeToggle(.aiLimits, feature: .aiUsage)
                 noticeToggle(.downloads, feature: .transfers)
                 noticeToggle(.sports, feature: .liveSports)
+                noticeToggle(.focus, feature: .focus)
             }
 
             Section {
@@ -76,6 +77,7 @@ struct NotificationSettingsView: View {
                 indicatorToggle(.downloads, feature: .transfers)
                 indicatorToggle(.aiTasks, feature: .aiUsage)
                 indicatorToggle(.sports, feature: .liveSports)
+                indicatorToggle(.focus, feature: .focus)
             } header: {
                 Text("Around the Notch")
             } footer: {

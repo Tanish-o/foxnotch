@@ -32,16 +32,21 @@ struct TransferRing: View {
 }
 
 /// A quarter arc turning continuously, for unknown progress.
+/// Holds still with Reduce Motion or while nobody can see the island (a
+/// repeating animation would keep the GPU busy).
 private struct SpinningArc: View {
     @State private var turning = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let spins = !reduceMotion && EnergyMonitor.shared.animationsRunning
         Circle()
             .trim(from: 0, to: 0.25)
             .stroke(Theme.purpleLight, style: StrokeStyle(lineWidth: 2, lineCap: .round))
             .rotationEffect(.degrees(turning ? 360 : 0))
-            .animation(.linear(duration: 1.4).repeatForever(autoreverses: false), value: turning)
-            .onAppear { turning = true }
+            .animation(turning ? .linear(duration: 1.4).repeatForever(autoreverses: false) : .default, value: turning)
+            .onAppear { turning = spins }
+            .onChange(of: spins) { _, value in turning = value }
     }
 }
 
