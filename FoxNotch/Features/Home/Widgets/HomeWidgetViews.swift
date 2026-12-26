@@ -172,7 +172,7 @@ private struct ClockFace: View {
             let minute = Double(parts.minute ?? 0) + (seconds ? Double(parts.second ?? 0) / 60 : 0)
             let hour = Double((parts.hour ?? 0) % 12) + minute / 60
             func hand(_ fraction: Double, length: CGFloat, width: CGFloat, color: Color) {
-                let angle = fraction * 2 * .pi
+                let angle = CGFloat(fraction) * 2 * .pi
                 var path = Path()
                 path.move(to: center)
                 path.addLine(to: CGPoint(x: center.x + sin(angle) * length, y: center.y - cos(angle) * length))

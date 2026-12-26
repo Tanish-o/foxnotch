@@ -15,10 +15,12 @@ A Dynamic Island for the MacBook notch, with a little fox that lives beside it.
 
 [Features](#features) · [Install](#install) · [Privacy](#privacy) · [Documentation](#documentation) · [Contributing](CONTRIBUTING.md)
 
+<p>
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/home-screen-light.png">
   <img src="docs/screenshots/home-screen.png" width="720" alt="The FOXNOTCH home screen: clock, date, battery, next event, CPU, memory and the fox">
 </picture>
+</p>
 
 </div>
 
@@ -26,7 +28,7 @@ FOXNOTCH turns the notch into a useful space. It shows what's playing, your next
 
 ## Features
 
-| | |
+| Feature | What it does |
 |---|---|
 | **Home screen** | Clock, calendar, battery, system readings and more, in a layout you design: place, resize and theme widgets freely. |
 | **Music** | Artwork and playback around the notch for Apple Music and Spotify. Hover for the full player. |
@@ -44,16 +46,18 @@ It also has Light, Dark and System appearance, global keyboard shortcuts, launch
 
 <div align="center">
 
-<img src="docs/screenshots/music-compact.png" width="420" alt="Music playing around the collapsed notch, with the fox beside it">
+<p><img src="docs/screenshots/music-compact.png" width="420" alt="Music playing around the collapsed notch, with the fox beside it"></p>
 
+<p>
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/music-expanded-light.png">
   <img src="docs/screenshots/music-expanded.png" width="720" alt="The expanded music player">
 </picture>
+</p>
 
-<img src="docs/screenshots/calendar.png" width="720" alt="The calendar view with a countdown to the next event">
+<p><img src="docs/screenshots/calendar.png" width="720" alt="The calendar view with a countdown to the next event"></p>
 
-<sub>Rendered from the app with sample content.</sub>
+<p><sub>Rendered from the app with sample content.</sub></p>
 
 </div>
 
