@@ -2,6 +2,21 @@
 
 All notable changes to FOXNOTCH. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+- **Focus timer:** Pomodoro sessions, breaks and countdowns, with focus profiles, optional distraction control and a full-screen break.
+- **AI agents:** token usage history, live Claude Code limits, task progress read from local logs, and OpenCode support.
+- A guided welcome on first launch, including the optional permissions.
+- Notification settings for each kind of island banner, with muting for individual Bluetooth devices.
+- Personalisation settings, including the view the island opens on.
+- Moving between views with trackpad swipes and the arrow keys.
+- Reordering of the tiles in the Apps launcher.
+
+### Changed
+- Animations pause while the displays sleep or the session is inactive, and FOXNOTCH responds to Low Power Mode.
+- Theme colours adapt to Increase Contrast.
+
 ## 1.0.0 (2026-12-14)
 
 First public release.
