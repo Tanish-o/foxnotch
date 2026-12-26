@@ -119,7 +119,11 @@ enum AgentTaskSelfTest {
 
     private static func tracker() {
         let fileManager = FileManager.default
-        let root = fileManager.temporaryDirectory.appendingPathComponent("foxnotch-task-test-\(UUID().uuidString)")
+        // The temporary folder is behind a symlink (/var → /private/var), and
+        // listing a folder can return real paths: use the real path throughout.
+        let temporary = fileManager.temporaryDirectory
+        let realPath = (try? temporary.resourceValues(forKeys: [.canonicalPathKey]))?.canonicalPath ?? temporary.path
+        let root = URL(fileURLWithPath: realPath, isDirectory: true).appendingPathComponent("foxnotch-task-test-\(UUID().uuidString)")
         defer { try? fileManager.removeItem(at: root) }
         let claudeRoot = root.appendingPathComponent("claude/projects")
         let codexRoot = root.appendingPathComponent("codex/sessions")
