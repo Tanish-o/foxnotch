@@ -15,10 +15,12 @@ concurrency:
   # Never stop a release halfway.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
+# Intel runners, because the Apple silicon ones are often out of capacity.
+# The app is built for both either way.
 jobs:
   checks:
     name: Checks
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 30
     env:
       APP: build/DerivedData/Build/Products/Debug/FoxNotch.app/Contents/MacOS/FoxNotch
@@ -45,8 +47,6 @@ jobs:
       - name: Check the island
         run: $APP --test-island
 
-  # Intel runners, because the Apple silicon ones are often out of capacity.
-  # The app is built for both either way.
   package:
     name: Disk image
     runs-on: macos-15-intel
