@@ -85,35 +85,46 @@ jobs:
           rm "$RUNNER_TEMP/release.p12"
           scripts/build-release.sh --skip-notarize
           mv "build/dist/FOXNOTCH-$FOXNOTCH_VERSION.dmg" build/dist/FOXNOTCH.dmg
-      - name: Check that installed copies will accept it
-        timeout-minutes: 5
-        env:
-          RELEASE: ${{ steps.version.outputs.release }}
-        run: |
-          # As on other people's Macs, where the certificate isn't trusted.
-          sudo security authorizationdb write com.apple.trust-settings.admin allow   # No password prompt.
-          sudo security remove-trusted-cert -d "$RUNNER_TEMP/release.pem"
-          mount() { mkdir -p "$2"; hdiutil attach "$1" -readonly -nobrowse -mountpoint "$2" >/dev/null; }
-          mount build/dist/FOXNOTCH.dmg "$RUNNER_TEMP/new"
-          OLD="$RUNNER_TEMP/new"
-          # The updater accepts what meets the installed app's requirement.
-          if [[ "$RELEASE" == true ]] && gh release download --pattern FOXNOTCH.dmg --dir "$RUNNER_TEMP/last"; then
-            mount "$RUNNER_TEMP/last/FOXNOTCH.dmg" "$RUNNER_TEMP/old"
-            OLD="$RUNNER_TEMP/old"
-          fi
-          REQUIREMENT=$(codesign -d -r- "$OLD/FOXNOTCH.app" 2>/dev/null | sed -n 's/^.*designated => //p')
-          echo "Requirement: $REQUIREMENT"
-          grep -q certificate <<<"$REQUIREMENT"
-          codesign --verify --deep --strict --verbose=2 "-R=$REQUIREMENT" "$RUNNER_TEMP/new/FOXNOTCH.app"
       - uses: actions/upload-artifact@v4
-        if: steps.version.outputs.release == 'true'
         with:
           name: FOXNOTCH
           path: build/dist/FOXNOTCH.dmg
 
+  # On its own runner because it must be like other people's Macs, where the
+  # certificate isn't trusted.
+  accept:
+    name: Installed copies accept it
+    needs: package
+    runs-on: macos-15
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE: ${{ needs.package.outputs.release }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: FOXNOTCH
+          path: new
+      - name: Check the signature against the last release
+        run: |
+          mount() { mkdir -p "$2"; hdiutil attach "$1" -readonly -nobrowse -mountpoint "$2"; }
+          NEW="$RUNNER_TEMP/new"
+          mount new/FOXNOTCH.dmg "$NEW"
+          # The updater accepts what meets the installed app's requirement.
+          OLD="$NEW"
+          if [[ "$RELEASE" == true ]] && gh release download --pattern FOXNOTCH.dmg --dir last; then
+            OLD="$RUNNER_TEMP/old"
+            mount last/FOXNOTCH.dmg "$OLD"
+          fi
+          codesign -d -r- "$OLD/FOXNOTCH.app" | tee requirement.txt
+          REQUIREMENT=$(sed -n 's/^.*designated => //p' requirement.txt)
+          grep -q certificate <<<"$REQUIREMENT"
+          codesign --verify --deep --strict --verbose=2 "-R=$REQUIREMENT" "$NEW/FOXNOTCH.app"
+
   publish:
     name: Release
-    needs: [checks, package]
+    needs: [checks, package, accept]
     if: needs.package.outputs.release == 'true'
     runs-on: ubuntu-latest
     permissions:
