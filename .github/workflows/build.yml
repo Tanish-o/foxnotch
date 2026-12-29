@@ -45,9 +45,11 @@ jobs:
       - name: Check the island
         run: $APP --test-island
 
+  # Intel runners, because the Apple silicon ones are often out of capacity.
+  # The app is built for both either way.
   package:
     name: Disk image
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 30
     outputs:
       release: ${{ steps.version.outputs.release }}
@@ -95,7 +97,7 @@ jobs:
   accept:
     name: Installed copies accept it
     needs: package
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
