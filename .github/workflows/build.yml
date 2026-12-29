@@ -86,10 +86,12 @@ jobs:
           scripts/build-release.sh --skip-notarize
           mv "build/dist/FOXNOTCH-$FOXNOTCH_VERSION.dmg" build/dist/FOXNOTCH.dmg
       - name: Check that installed copies will accept it
+        timeout-minutes: 5
         env:
           RELEASE: ${{ steps.version.outputs.release }}
         run: |
           # As on other people's Macs, where the certificate isn't trusted.
+          sudo security authorizationdb write com.apple.trust-settings.admin allow   # No password prompt.
           sudo security remove-trusted-cert -d "$RUNNER_TEMP/release.pem"
           mount() { mkdir -p "$2"; hdiutil attach "$1" -readonly -nobrowse -mountpoint "$2" >/dev/null; }
           mount build/dist/FOXNOTCH.dmg "$RUNNER_TEMP/new"
