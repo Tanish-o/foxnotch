@@ -51,6 +51,11 @@ MainActor.assumeIsolated {
         let tasks = AgentTaskSelfTest.runAll()
         exit(usage && tasks ? 0 : 1)
     }
+    // `FoxNotch --test-updates` runs the updater's checks (scratch folder
+    // only, no network).
+    if CommandLine.arguments.contains("--test-updates") {
+        exit(UpdateSelfTest.runAll() ? 0 : 1)
+    }
     if CommandLine.arguments.contains("--benchmark-stats") {
         DebugSnapshots.benchmarkSystemStats()
     }

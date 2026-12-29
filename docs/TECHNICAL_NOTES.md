@@ -2,9 +2,7 @@
 
 What we found out about macOS while building FOXNOTCH: what is possible with public APIs, what isn't, and why the code works the way it does. Read this before you change media, notifications or the window.
 
-Last updated: 2026-12-12 (Phase 1, first session).
-
-## Development machine
+## Reference environment
 
 - MacBook Pro, Apple M4, built-in Liquid Retina XDR display with notch (3024 × 1964).
 - macOS 27.0.1, Xcode 27.2.
@@ -31,7 +29,7 @@ Last updated: 2026-12-12 (Phase 1, first session).
 - While the pointer is over the island, mouse-moved events go to our panel and might not reach the monitors. So a 20 Hz timer runs **only while the island is hovered or open** and checks `NSEvent.mouseLocation` until the pointer leaves. At idle no timer runs.
 - Leaving starts a collapse after the user's delay (default 500 ms); coming back cancels it.
 
-### Measured geometry (MacBook Pro M4 14", default scaling, 2026-12-13)
+### Measured geometry (MacBook Pro M4 14", default scaling)
 
 **Collapsed island size (2026-12-13 correction).** macOS reports the housing only indirectly: the gap between `auxiliaryTopLeftArea` and `auxiliaryTopRightArea` (185 pt on the 14" M4) and `safeAreaInsets.top` (32 pt). The island used exactly those values, so its walls sat on the housing's own edge and its bottom 1 pt above the menu bar's bottom (`frame.maxY - visibleFrame.maxY` = 33 pt); the visible outline was the hardware's, and the island read as a smaller shape under the notch. Now: body width = gap + 2 × `NotchGeometry.sideBleed` (2 pt) = 189 pt, height = menu bar height clamped to safeTop…safeTop+4 = 33 pt, panel x rounded to device pixels. Assumption: the physical housing lies within the reported gap (Apple documents the auxiliary areas as the unobscured parts beside it); the 2 pt bleed covers edge tolerance and anti-aliasing and matches what other open-source notch apps use (gap + 4).
 
@@ -72,7 +70,7 @@ Last updated: 2026-12-12 (Phase 1, first session).
 | Browser tabs (YouTube, YouTube Music in Safari/Chrome) | No public API exposes another app's media session | n/a | **No** (see below) |
 | `MPNowPlayingInfoCenter` | Public, but only for publishing *your own* app's now-playing info | n/a | No |
 
-### Support matrix (Phase 1)
+### Support matrix
 
 | App | Title / artist | Play state | Artwork | Controls | Position |
 |---|---|---|---|---|---|
@@ -83,7 +81,7 @@ Last updated: 2026-12-12 (Phase 1, first session).
 
 Verified so far (2026-12-12): Spotify state is read over AppleScript after Automation was allowed.
 
-**Browsers:** The only public routes are AppleScript `do JavaScript` (Safari) and `execute javascript` (Chrome). Both need the user to turn on "Allow JavaScript from Apple Events" in the browser's Develop menu, and they inject script into web pages. That's fragile and has real privacy and security weight, so it isn't in Phase 1. It needs a product decision first.
+**Browsers:** The only public routes are AppleScript `do JavaScript` (Safari) and `execute javascript` (Chrome). Both need the user to turn on "Allow JavaScript from Apple Events" in the browser's Develop menu, and they inject script into web pages. That's fragile and has real privacy and security weight, so FOXNOTCH doesn't do it.
 
 **Visualizer:** Reading another app's audio levels needs a Core Audio process tap or ScreenCaptureKit audio capture. Both need a recording permission that looks alarming in a menu bar utility. The bars are an animation driven by play state. They stop completely (no timer) when paused.
 
@@ -112,19 +110,18 @@ There is no public, permission-free way to read or control media playing in a br
 - At start, FOXNOTCH logs per-calendar event **counts** (no titles) to category `calendar`, for diagnosing "no events" reports. Ended and cancelled events are skipped. Reloaded on `EKEventStoreChanged`, on wake and every 5 minutes.
 - Nothing is cached to disk.
 
-## Notifications (future phase, not in Phase 1)
+## Other apps' notifications (not implemented)
 
-Removed before 1.0 on 2026-12-13; there is no notification code in the app. What was learned, for whoever picks it up later:
+FOXNOTCH doesn't read other apps' notifications. What was learned while investigating it:
 
 - **macOS has no public API for a third-party app to receive, intercept or suppress other apps' notifications.** `UNUserNotificationCenter` covers only your own app. The Notification Center database is private and needs Full Disk Access; don't use it.
 - The only public route is the Accessibility API on `com.apple.notificationcenterui`, reading banners macOS already shows (needs Accessibility permission; the original banner still appears).
 - Verified on macOS 27.0.1: a banner is an `AXGroup` with subrole `AXNotificationCenterBanner` inside a full-screen `AXSystemDialog` window titled "Notification Center"; its description starts with the app name; texts have ids `title`, `subtitle`, `body`. Notification Center also keeps one window per desktop widget, which must never be treated as notifications.
-- The removed implementation is in git history (commit `53fca52`, folder `FoxNotch/Features/Notifications/`).
 
 ## Keyboard shortcuts
 
 - Carbon `RegisterEventHotKey`. It's old but public, the standard way to register global hotkeys, works from a background app, and needs no Accessibility permission.
-- Defaults are ⌃⌥I (toggle), ⌃⌥M, ⌃⌥C, ⌃⌥N. ⌃⌥Space was avoided because macOS uses it to switch input sources.
+- Defaults are ⌃⌥I (toggle the island), ⌃⌥M (Music) and ⌃⌥C (Calendar). ⌃⌥Space was avoided because macOS uses it to switch input sources.
 - If registration fails (another app owns the combination), Settings shows "In use by another app".
 
 ## Background operation and login
@@ -134,14 +131,16 @@ Removed before 1.0 on 2026-12-13; there is no notification code in the app. What
 
 ## Crash recovery
 
-- A marker file in `~/Library/Application Support/FOXNOTCH/session.running` is created at launch and removed on clean quit. If it's there at launch, the last session crashed: FOXNOTCH says so and offers to reveal the crash report in `~/Library/Logs/DiagnosticReports`. Nothing is uploaded.
+- A marker file in `~/Library/Application Support/FoxNotch/session.running` is created at launch and removed on clean quit. If it's there at launch, the last session crashed: FOXNOTCH says so and offers to reveal the crash report in `~/Library/Logs/DiagnosticReports`. Nothing is uploaded.
 - Turned off in Debug builds (stopping from Xcode kills the app without a clean quit).
-- **Not done yet: automatic relaunch after a crash.** The planned approach is a LaunchAgent registered with `SMAppService.agent(plistName:)`, with `KeepAlive = { SuccessfulExit = false }`, which would also replace the login item. Deferred to keep Phase 1 simple.
+- **Not done yet: automatic relaunch after a crash.** The planned approach is a LaunchAgent registered with `SMAppService.agent(plistName:)`, with `KeepAlive = { SuccessfulExit = false }`, which would also replace the login item.
 
 ## Updates
 
-- `UpdateManager` checks `GET https://api.github.com/repos/<repo>/releases/latest` at most once a day. The repo comes from `FNGitHubRepository` in `Config/Info.plist`, which is **empty until the repo is published**, so no network request is made today.
-- "Install" currently opens the release page. In-place install (Sparkle, EdDSA-signed appcast) is planned for the release phase.
+- `UpdateManager` checks `GET https://api.github.com/repos/<repo>/releases/latest` at most once a day. The repository comes from `FN_GITHUB_REPOSITORY` in `Config/FoxNotch.xcconfig` (`FNGitHubRepository` in `Info.plist`); if it is empty, no request is made.
+- `UpdateInstaller` installs in place. The release's `.dmg` is downloaded, mounted out of sight, and the app is copied next to the installed one. That copy must be intact, meet the running app's designated requirement (`SecStaticCodeCheckValidity`, all architectures, nested code) and have the release's version. It is swapped in with `replaceItemAt` as FOXNOTCH quits, or at once with "Restart Now".
+- The code signature is the only trust anchor, so there is no appcast and no separate update key.
+- An ad-hoc signature's requirement is the hash of that one build, so nothing else can meet it. Those copies, apps macOS runs translocated, and apps in folders that can't be written to open the release page instead.
 
 ## Signing and permissions during development
 
@@ -150,8 +149,7 @@ Removed before 1.0 on 2026-12-13; there is no notification code in the app. What
 - macOS ties privacy permissions (Calendar, Automation) to the code signature. **An ad-hoc build gets a new signature on every rebuild, so permission has to be granted again.** Fix: add a free Apple ID in Xcode › Settings › Accounts, then copy `Config/Local.xcconfig.example` to `Config/Local.xcconfig` and set your team ID.
 - Not sandboxed: Apple Events to arbitrary apps (Music, Spotify) aren't available to sandboxed apps. Hardened runtime is on, with the `apple-events` and `calendars` entitlements. That's enough for notarized distribution outside the App Store.
 
-
-### System events APIs (2026-12-13)
+## System events APIs
 
 | Event | API | Permission | Limits |
 |---|---|---|---|
@@ -161,12 +159,11 @@ Removed before 1.0 on 2026-12-13; there is no notification code in the app. What
 | Wi-Fi | `NWPathMonitor(requiredInterfaceType: .wifi)` for state, CoreWLAN for power state and SSID | Location, only for the name (opt-in button) | Without Location the banner shows no network name. Reconnect after wake is not shown. |
 | Bluetooth | `IOBluetoothDevice.register(forConnectNotifications:)` + per-device disconnect notifications | Bluetooth (macOS prompt on first use) | Device type from Bluetooth class (approximate); no battery levels (not public). |
 
-**Native volume / brightness indicator (2026-12-13).** macOS has no supported API or setting to hide its own volume / brightness indicator; on this macOS it appears just below the notch, above FOXNOTCH's banner. The only public-API way to avoid it for volume is to intercept the volume keys with a `CGEventTap` (needs Accessibility permission) and set the volume through Core Audio; brightness can't be done that way because there is no public brightness setter on Apple silicon. Implemented 2026-12-13: `SystemEvents/SystemKeyHandler.swift` (setting "Show volume only in FOXNOTCH", default on; inactive until Accessibility is granted; passes keys through for outputs without adjustable volume, for Option-only, and on any failure). Brightness keys were added later the same day via the DisplayServices exception (A16). Disabling the system's OSD helper would be an unsafe system modification and is not an option.
+**Native volume / brightness indicator (2026-12-13).** macOS has no supported API or setting to hide its own volume / brightness indicator; on this macOS it appears just below the notch, above FOXNOTCH's banner. The only public-API way to avoid it for volume is to intercept the volume keys with a `CGEventTap` (needs Accessibility permission) and set the volume through Core Audio; brightness can't be done that way because there is no public brightness setter on Apple silicon. Implemented 2026-12-13: `SystemEvents/SystemKeyHandler.swift` (setting "Show volume only in FOXNOTCH", default on; inactive until Accessibility is granted; passes keys through for outputs without adjustable volume, for Option-only, and on any failure). Brightness keys were added later the same day through DisplayServices (see below). Disabling the system's OSD helper would be an unsafe system modification and is not an option.
 
 **Brightness keys (2026-12-13).** With "Show brightness only in FOXNOTCH" on and Accessibility granted, `SystemKeyHandler` consumes the brightness keys and sets brightness through `DisplayBrightness` (private DisplayServices, dlopen'd); the banner then shows the exact slider value from `DisplayServicesGetBrightness`. Without DisplayServices the keys go to macOS and the banner falls back to the registry estimate (sqrt of light output).
 
-
-## Activity modules (2026-12-13)
+## Activity modules
 
 All three modules are opt-in features (Settings › Activities) that post through `Core/ActivityManager.swift`. Shared pieces: `Core/SecretStore.swift` (Keychain), `Core/Network.swift` (`Connectivity` via `NWPathMonitor`, `APIClient` with an ephemeral session and safe error messages).
 
@@ -212,7 +209,7 @@ Investigated: no public macOS API reads iPhone Live Activities mirrored to the M
 
 **Agent task hooks (2026-12-13).** Events: Claude Code UserPromptSubmit / PostToolUse (heartbeat) / Stop / StopFailure / Interrupt / Notification (permission_prompt, elicitation_dialog, agent_needs_input) / SessionEnd, registered async in `~/.claude/settings.json`; Codex UserPromptSubmit / Stop / Interrupt / SessionEnd as a marked `[[hooks.*]]` block in `~/.codex/config.toml` (verified with `hooks/list` on a temporary CODEX_HOME: no errors, trustStatus "untrusted" until reviewed in Codex); Gemini CLI BeforeAgent / AfterAgent / Notification (ToolPermission) / SessionEnd in `~/.gemini/settings.json` (stdout `{}`; hooksConfig.enabled defaults to true in 0.68). Events land in `~/Library/Application Support/FoxNotch/agent-events/` (0700/0600) and are deleted when read; events older than 60 s update state but never pop up. Quiet limits: Claude 20 min (heartbeats), Codex/Gemini 2 h. No Codex/Gemini failure event is documented, so only Claude reports "Failed".
 
-### System Stats (`Features/SystemStats`, 2026-12-14)
+### System Stats (`Features/SystemStats`)
 
 Sources, all read-only and public:
 - CPU: `host_processor_info(PROCESSOR_CPU_LOAD_INFO)` tick deltas per core (user+nice, system, idle); `getloadavg`; P/E core counts from `hw.perflevel0/1.logicalcpu`. Core order is the kernel's; we don't label cores P or E individually (no public mapping).
@@ -227,7 +224,7 @@ Sources, all read-only and public:
 
 Cost: one reading ≈ 0.3 ms (+0.5 ms with processes). Drawing dominated: SwiftUI's `.contentTransition(.numericText)` and gauge animations re-render the whole dashboard every frame (~4 ms per frame). The first version used ~60% of a core while open; now numbers update in place and gauges animate (0.25 s) only on changes ≥ 5 points: ~2.5–5% of one core while open (`FoxNotch --benchmark-stats`). Note: a benchmark window placed off-screen or behind the desktop isn't paced by the display and runs animations at ~360 fps; the benchmark uses a fully transparent on-screen window.
 
-### Home screen (`Features/Home`, 2026-12-14)
+### Home screen (`Features/Home`)
 
 - WidgetKit (macOS 27 SDK, `WidgetKit.swiftinterface`): the only app-side class is `WidgetCenter` (`reloadTimelines(ofKind:)`, `reloadAllTimelines()`, `currentConfigurations()`, all scoped to the calling app's own widgets) plus `ControlCenter` for the app's own controls. Nothing lists or renders other apps' widgets, so Apple's Calendar/Weather/Clock/Batteries/Reminders/Photos/Stocks/Screen Time widgets can't be embedded. The only supported route for a third-party app is to *ship* its own widget extension, which then appears on the desktop, not inside the app.
 - Layout: widgets are packed in list order into the first free cell that fits (`HomeGridPacker`); widgets that don't fit are reported in the editor, never dropped from the saved layout. The grid's size sets the island's expanded size (`expandedContentWidth`/`Height`), clamped by the controller to the canvas.
@@ -237,14 +234,14 @@ Cost: one reading ≈ 0.3 ms (+0.5 ms with processes). Drawing dominated: SwiftU
 - Launching the app binary directly from a shell (not via `open`) makes macOS treat it as part of the terminal for privacy permissions; an EventKit request then aborts the process with `__TCC_CRASHING_DUE_TO_PRIVACY_VIOLATION__`. Use `open -n FoxNotch.app --args …` for flags that start the full app. Flags that exit before the app starts (`--test-home`, `--render-states`) are fine.
 - Snapshot renders (`--render-states`): `ImageRenderer` draws `.draggable`/`.dropDestination` views as a placeholder (like `Menu`), so the editor grid render shows yellow blocks; the island renders are accurate.
 
-### Free-positioning canvas (2026-12-14)
+### Free-positioning canvas
 
 - Geometry lives in `Features/Home/Model/HomeCanvas.swift` (pure functions in points): `fit` (inside the canvas, at least the minimum size: 80% of the widget's smallest preset, at least 60×44), `conflicts` (overlap or closer than the spacing), `nearestFree` (candidates at neighbours' edges ± spacing plus an 8-pt grid; ties go to the higher, then left-most spot), `snapMove`/`snapResize` (6-pt threshold), `place`, `firstFree`, `tidy`.
 - Dragging: `EditableWidget` keeps the drag offset in its own `@State`, so only the dragged widget's view updates per pointer event; the widget's content is an `Equatable` `WidgetCell` that isn't redrawn while moving (it is while resizing, so content reflows live). The layout model changes once on release (`HomeLayoutManager.setRect`), which also resolves overlap and records one undo step.
 - Undo: every draft change goes through `HomeLayoutManager.editing`'s setter, which keeps up to 100 snapshots; changes less than 0.6 s apart (slider drags, typing) are one step; discrete actions (move, resize, add, remove, layers, tidy, reset) always start a new step.
 - `ImageRenderer` can't draw views with `.dropDestination`/`.focusable`, so the editor canvas render (`9z-home-editor-canvas.png`) shows a placeholder; the island renders are accurate.
 
-### FOX Companion reactions and 1.0 polish (2026-12-14)
+### FOX Companion reactions and 1.0 polish
 
 - Event flow: monitors → `SystemEvent.change` → `SystemEventManager.onEvent` (before the banner's on/off check and de-duplication) → `FoxCompanion.handle` → `FoxBrain.react` → `FoxReactionQueue` → `FoxReactionBehaviour`. The brain plays a reaction on top of the planner and replans when it ends. Music: `FoxCompanion.world()` compares the music signal it already reads each frame (track id, play state) to notice a new track or a pause; no extra polling.
 - Volume up/down/mute are derived in `VolumeMonitor` from the previous Core Audio values; a forced re-show (key at 100%) has no change and gets no reaction.
@@ -254,7 +251,7 @@ Cost: one reading ≈ 0.3 ms (+0.5 ms with processes). Drawing dominated: SwiftU
 - Release builds inside `~/Documents` (iCloud Drive) failed `codesign --verify --strict` with "Disallowed xattr com.apple.FinderInfo"; building in `$TMPDIR` avoids it. `xcodebuild` without `-destination generic/platform=macOS` built only arm64.
 - Measured 2026-12-14 (debug build, MacBook Pro M4): ~4.5–4.9% CPU idle with the fox, ~5.4% with the home screen open; 84–96 MB memory. Unchanged from before the reactions (they run at 30 fps only for their 1–4 s).
 
-### Branding assets (2026-12-14)
+### Branding assets
 
 - The supplied logo is on pure black, so a transparent version is exact: opacity = the brightest channel, colour = pixel / opacity ("un-blending" from black); it composites back over black identically.
 - At menu bar size the glow smears, so small sizes use the "mark": the shape where brightness > 0.45, closed with a 5 px kernel, dim gaps inside the ribbon filled (but not the notch cut-out, which is pure black), edges feathered 0.8 px.
@@ -263,7 +260,7 @@ Cost: one reading ≈ 0.3 ms (+0.5 ms with processes). Drawing dominated: SwiftU
 - DMG volume icon: a read-write image with `.VolumeIcon.icns` (made with `iconutil` from the app icon) and `SetFile -a C` on the volume root, then converted to UDZO.
 - Finder and the menu bar may show the old icon until the icon cache refreshes (touching the app bundle, or logging out and in).
 
-### FOXNOTCH's menu on the fox (2026-12-14)
+### FOXNOTCH's menu on the fox
 
 - No `NSStatusItem` at all, so nothing is left behind in the menu bar. FOXNOTCH stays an agent app (`LSUIElement`): no Dock icon, launch at login unchanged.
 - Making the fox clickable without blocking the menu bar: the island panel keeps `ignoresMouseEvents` on except while the pointer is over the island or over the fox's body (`IslandCompanion.interactionRect()`, the fox's current pose plus a few points). The existing global mouse-moved monitor decides; while the pointer is over the fox the 20 Hz tracking timer also runs, because the fox can walk away from a still pointer. `IslandContainerView.hitTest` returns itself over the fox (outside the island), so the island's hosting view doesn't get those clicks.
@@ -273,7 +270,7 @@ Cost: one reading ≈ 0.3 ms (+0.5 ms with processes). Drawing dominated: SwiftU
 - Pausing the fox swaps its `TimelineView` for a single still `Canvas` of its last pose: no frames, no reactions, no greeting until resumed.
 - Measured with music playing (fox dancing): ~9.6% CPU, ~103 MB, as before the change; the hit test is a rectangle check on pointer moves.
 
-### Light and Dark island (2026-12-14)
+### Light and Dark island
 
 - Tokens are `Color(nsColor: NSColor(name:dynamicProvider:))`: SwiftUI resolves them from the view's appearance / `colorScheme` (verified with `ImageRenderer` and `.environment(\.colorScheme, …)`; `--render-states` writes every island state in Dark and, under `light/`, in Light). Call sites didn't change: `Theme.primaryText` etc. just became appearance-aware.
 - The island panel used to set `appearance = .darkAqua` and the root view `.preferredColorScheme(.dark)`. Both are gone; the panel inherits `NSApp.appearance`. `nil` (System) follows macOS live; AppKit re-resolves the colours and SwiftUI redraws in place (no rebuilt views, so no flicker).
@@ -281,7 +278,7 @@ Cost: one reading ≈ 0.3 ms (+0.5 ms with processes). Drawing dominated: SwiftU
 - Contrast checks in `--test-fox`: light text > 12:1 on the light surface, highlight purple > 4.5:1, status colours > 3:1.
 - `ImageRenderer` can't draw the Home Screen editor's canvas (drag-and-drop, focus) and shows a placeholder in both modes; that render is not a check.
 
-## Notifications settings (2026-12-17)
+## Notifications settings
 
 - Telling an iPhone, iPad or Mac from an accessory uses the Bluetooth class of device that IOBluetooth reports (`deviceClassMajor`: 0x02 phone, 0x01 computer; iPads report as computers) plus the device name as a fallback. Public API, no extra permission beyond Bluetooth. A device that reports neither (rare) counts as an accessory and can still be muted individually.
 - The paired-device list in Settings › Notifications comes from `IOBluetoothDevice.pairedDevices()`. It is only read once Bluetooth permission is granted, so opening Settings never triggers the permission prompt by itself.
@@ -289,29 +286,28 @@ Cost: one reading ≈ 0.3 ms (+0.5 ms with processes). Drawing dominated: SwiftU
 - macOS offers no API to show or hide FOXNOTCH's banners in Notification Center's Focus filters: these are island banners drawn by FOXNOTCH, not `UNUserNotificationCenter` notifications, so Focus modes don't silence them. "Only critical alerts" is FOXNOTCH's own equivalent.
 - Hiding a kind never stops its monitor (except volume/brightness, whose monitors are tied to taking over the keys). The monitors are event-driven (IOKit power notifications, `NWPathMonitor`, IOBluetooth notifications), so keeping them running costs nothing measurable at rest.
 
-## Island keyboard focus and swipes (2026-12-17)
+## Island keyboard focus and swipes
 
-- The island is a `.nonactivatingPanel` `NSPanel`: it can be the key window (receive keys) without activating FOXNOTCH, so the app you're using stays frontmost. `canBecomeKey` is true only while the island is open; FOXNOTCH makes it key after a click inside it (`sendEvent`) or when opened with its shortcut. AppKit has no public call to resign key on request; ordering the panel out and straight back in (while it can't become key) hands keyboard focus back to the active app. This happens within one run-loop pass, so it shouldn't be visible; verify on the Mac (TEST_PLAN 18.11).
+- The island is a `.nonactivatingPanel` `NSPanel`: it can be the key window (receive keys) without activating FOXNOTCH, so the app you're using stays frontmost. `canBecomeKey` is true only while the island is open; FOXNOTCH makes it key after a click inside it (`sendEvent`) or when opened with its shortcut. AppKit has no public call to resign key on request; ordering the panel out and straight back in (while it can't become key) hands keyboard focus back to the active app. This happens within one run-loop pass, so it shouldn't be visible, but this hasn't been verified on hardware.
 - Keys arrive at `NSWindow.keyDown` only after every responder (SwiftUI's hosting view, text fields, focused controls) declined them, so handling ← / → there never takes them from a text field or a control that uses them.
 - Swipes are read from `.scrollWheel` events with `phase` / `momentumPhase` (trackpads only; `hasPreciseScrollingDeltas`). `scrollingDeltaX < 0` means the content moves left, which with natural scrolling is the fingers moving left. Following the content (not the fingers) matches Safari's page swipes and the user's scroll direction setting.
 - macOS's own "swipe between pages" gesture (`NSEvent.trackSwipeEvent`) needs the system setting "Swipe between pages" and is meant for full-window page navigation; reading scroll phases works regardless of that setting and lets content that scrolls sideways keep its gestures.
 - SwiftUI's `ScrollView` on macOS is backed by an `NSScrollView`, found by hit-testing the hosting view; a document wider than its clip view means the content scrolls sideways, and the swipe is left to it.
 
-## Increase Contrast and the welcome (2026-12-17)
+## Increase Contrast and the welcome
 
 - FOXNOTCH sets `NSApp.appearance` to a named `.darkAqua` / `.aqua` (or nil for System). Whether AppKit then substitutes the high-contrast variant under Increase Contrast isn't documented, so `Theme`'s high-contrast colours check both the drawing appearance's name and `NSWorkspace.accessibilityDisplayShouldIncreaseContrast` (cached in `Theme.increasesContrast`, updated on `accessibilityDisplayOptionsDidChangeNotification`). To make every window resolve its dynamic colours again, `AppearanceManager` sets the opposite appearance and then the chosen one in the same run-loop turn (no frame is drawn in between). Unverified on hardware as of 2026-12-17.
 - The welcome window forces `.darkAqua` regardless of the app appearance (brand moment, white text on deep black). Grouped `Form`s inside it use `.scrollContentBackground(.hidden)` to sit on the black.
 - Opening System Settings › Accessibility › Display uses `x-apple.systempreferences:com.apple.Accessibility-Settings.extension?Display`; if a macOS version ignores the anchor it opens Accessibility.
 
-## Permissions in the welcome (2026-12-17)
+## Permissions in the welcome
 
 - Accessibility (`AXIsProcessTrusted`) has no "denied" state: an app is trusted or not. FOXNOTCH records when it has shown the prompt (`askedAccessibilityForVolumeKeys`) and from then on shows a missing grant as "Not allowed", with a button that opens System Settings instead of prompting again.
 - The volume/brightness key takeover asks for Accessibility once by itself (`requestAccessibilityOnce`). On a new install that used to happen at launch, before anything explained it; now `Permissions.defersAutomaticPrompts` holds it while the welcome is open, and System Events' 2-second retry asks after setup ends (only if still needed and never asked).
 - Calendar and Location prompts appear only from their buttons; after a refusal their status is `.denied` and the button opens System Settings, so macOS never re-prompts. Bluetooth and Automation are asked by macOS itself when first used; FOXNOTCH only shows status / opens settings.
 - Live previews in the welcome reuse each feature's `makeExpandedView()`. They run while visible (System Stats samples only while its view is on screen, as in the island).
 
-
-## AI usage sources (2026-12-17)
+## AI usage sources
 
 Checked against the real tools installed in the cloud container; versions noted. All reads are read-only.
 
@@ -324,7 +320,7 @@ Checked against the real tools installed in the cloud container; versions noted.
 - **Prices:** Claude prices from the official pricing page (2026-12-17) in `AgentPricing`. OpenAI and Google pricing hosts were not reachable from the cloud session, so no prices are encoded for them.
 - **Archive:** `Application Support/<app>/agent-usage/archive.json` (folder 0700, file 0600): day buckets, seen keys and file cursors only, no text. A file whose inode changes or that shrinks is re-read; keys prevent double counting.
 
-## Energy: Low Power Mode and "unseen" (2026-12-17)
+## Energy: Low Power Mode and "unseen"
 
 - **Low Power Mode:** `ProcessInfo.processInfo.isLowPowerModeEnabled` (macOS 12+), with `Notification.Name.NSProcessInfoPowerStateDidChange` posted on an arbitrary thread (observe with `queue: .main`). Public API, no entitlement.
 - **Nobody can see the island:**
@@ -336,7 +332,7 @@ Checked against the real tools installed in the cloud container; versions noted.
 - **Observed properties:** assigning a value to an `@Observable` property invalidates its readers even when the value is equal. Compare before assigning in samplers.
 - **Not used: window occlusion** (`NSWindow.occlusionState`). A non-activating status-level panel could be reported occluded while visible, which would freeze the island. Fullscreen apps and other Spaces therefore don't pause animations.
 
-## Agent task monitoring (2026-12-17)
+## Agent task monitoring
 
 Checked against real files and the real tools in the cloud container (Claude Code 2.1.351, Codex 0.178.0, OpenCode 1.19.6). Cursor is not available there.
 
@@ -355,34 +351,34 @@ Checked against real files and the real tools in the cloud container (Claude Cod
 - **FSEvents:** `kFSEventStreamCreateFlagFileEvents` gives per-file paths. Appends can be delayed, so a 3-second check runs while a turn is open (stat only, reading just the new bytes). Dropped events (`MustScanSubDirs`, `UserDropped`, `KernelDropped`) trigger a full look at recent logs.
 - **Gemini CLI** chats have no turn-end marker, so Gemini tasks come from its hooks only.
 
-## Focus timer: keeping time (2026-12-18)
+## Focus timer: keeping time
 
 - **Wall clock, not ticks:** a session stores `elapsedBeforePause` and `resumedAt`; the time left is computed from `Date()`. Nothing counts seconds in the model.
 - **The end:** a one-shot `DispatchSource.makeTimerSource` scheduled with `wallDeadline:` (wall-clock time, which keeps counting through system sleep, unlike `deadline:`, which follows uptime), leeway 250 ms. `NSWorkspace.didWakeNotification` also checks for an end that passed during sleep.
 - **Views:** `TimelineView(.periodic(from:by: 1))` anchored to whole seconds before the end, so the displayed second changes exactly on time; only while running and `EnergyMonitor.animationsRunning`.
-- **macOS notification:** `UNUserNotificationCenter` (public), the same authorization as the AI task notification; FOXNOTCH posts only its own (D8 unchanged).
+- **macOS notification:** `UNUserNotificationCenter` (public), the same authorization as the AI task notification; FOXNOTCH posts only its own.
 
-## SwiftUI: scope animations that must not move geometry (2026-12-19)
+## SwiftUI: scope animations that must not move geometry
 
 - `.animation(_:value:)` animates every animatable change in its subtree during any transaction where `value` changed, including `.frame` sizes and shape radii, and it overrides an outer `.animation`.
-- In beta.20 the island glow had `.animation(.easeInOut(duration: 0.9), value: mood)`. The mood changes in the same transaction as the island's layout (expanded → idle), so on collapse and dismissal the blurred glow (blur 26) shrank over 0.9 s while the island sprang shut. The lagging wide purple layer lit the menu bar and the top of the screen.
-- beta.23: the scoped colour and opacity animations now use the island's own `controller.animation` (spring, Reduce Motion aware) instead of a fixed 0.9 s ease. The glow therefore responds in the same transaction as the island and finishes with it. A separate, slower clock had made it feel delayed and let it outlast a collapse. The end of breathing uses the island animation too.
+- An early version of the island glow had `.animation(.easeInOut(duration: 0.9), value: mood)`. The mood changes in the same transaction as the island's layout (expanded → idle), so on collapse and dismissal the blurred glow (blur 26) shrank over 0.9 s while the island sprang shut. The lagging wide purple layer lit the menu bar and the top of the screen.
+- The scoped colour and opacity animations now use the island's own `controller.animation` (spring, Reduce Motion aware) instead of a fixed 0.9 s ease. The glow therefore responds in the same transaction as the island and finishes with it. A separate, slower clock had made it feel delayed and let it outlast a collapse. The end of breathing uses the island animation too.
 - The fix uses `animation(_:body:)` (macOS 14+), which scopes the animation to the colour and opacity modifiers inside the block. Frame and radii now follow only the island's own animation, so the glow stays exactly as wide as the island at every frame.
 
-## FOX Companion signals (2026-12-18)
+## FOX Companion signals
 
 - **Mac idle time:** `CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)` returns seconds since the last input of any kind. It needs no Input Monitoring or Accessibility permission and installs no event tap. It is read every 20 s on CoarseClock, never per frame.
 - **Charging at launch:** `IOPSCopyPowerSourcesInfo` with `IOPSGetProvidingPowerSourceType` (equal to `kIOPMACPowerKey`) is read once. After that, the existing charger events keep the state current.
 - **AI agents:** the fox reads `IslandController.liveActivities` for the `.aiTasks` indicator and its state (active or completed). No feature types are involved.
 
-## Focus distraction control (2026-12-18)
+## Focus distraction control
 
 - **Other apps:** `NSRunningApplication.hide()` returns whether the request was sent (not that the app is hidden), so FOXNOTCH says "hidden" only after it returns true. It needs no permission; the app is not sandboxed. Hidden apps keep running and still post notifications.
 - **Watching:** a single `NSWorkspace.didActivateApplicationNotification` observer runs only while a focus session is guarded (paused included). There is no polling.
 - **Silencing notifications:** there is no public API to turn macOS Focus/Do Not Disturb on, or to read or block other apps' notifications. The supported route is the Shortcuts "Set Focus" action, run with `/usr/bin/shortcuts run <name>`; `shortcuts list` fills the pickers. Allowed people (calls, messages) and apps are configured in that macOS Focus, in System Settings › Focus (`x-apple.systempreferences:com.apple.Focus-Settings.extension`).
 - **Not possible:** blocking websites in other browsers (that would need a browser extension, a Network Extension content filter or editing `/etc/hosts`, all out of scope), and minimizing other apps' windows without Accessibility. FOXNOTCH hides apps instead.
 
-## Full-screen break overlay (2026-12-18)
+## Full-screen break overlay
 
 - **Covering the screen:** use a borderless `NSWindow` per `NSScreen`, at level `.screenSaver` (above the island panel's main menu + 3). Set `collectionBehavior` to `[.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]` so it also covers full-screen apps' spaces. Override `canBecomeKey` so Esc reaches it (`keyboardShortcut(.cancelAction)`).
 - **Blur:** use `NSVisualEffectView` with `blendingMode = .behindWindow`, material `.fullScreenUI`, dark appearance, and a black 38% dim above it in SwiftUI. This is the system's live blur of what lies behind; no screen capture is involved (so no Screen Recording permission is needed).
@@ -390,7 +386,7 @@ Checked against real files and the real tools in the cloud container (Claude Cod
 - **Displays:** `NSApplication.didChangeScreenParametersNotification` rebuilds one window per current screen without fading. The countdown reads the same wall-clock session, so nothing resets.
 - **Not verified yet:** two behaviours need checking on a Mac. One is whether an LSUIElement (accessory) app's `presentationOptions` hide the menu bar on every display. The other is whether behind-window blur works in every Space.
 
-## Reordering the Apps tiles (2026-12-18)
+## Reordering the Apps tiles
 
 - Drag and drop uses a SwiftUI `DragGesture` added with `simultaneousGesture` to each tile's `Button`, not `onDrag`/`onDrop`: NSItemProvider drag sessions are a poor fit for a non-activating panel and give no control over the live layout.
 - Slots are computed from the grid's fixed tile size, so no geometry readers are needed. If the island's tile size changes, `AppsLauncherGrid.tileSize`/`spacing` must follow.

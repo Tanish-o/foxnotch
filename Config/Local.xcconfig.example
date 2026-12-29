@@ -11,4 +11,4 @@ CODE_SIGN_IDENTITY = Apple Development
 //   CODE_SIGN_IDENTITY = FOXNOTCH Development
 //   DEVELOPMENT_TEAM =
 //   ENABLE_DEBUG_DYLIB = NO
-// See DOCUMENTATION/TECHNICAL_NOTES.md › Signing.
+// See docs/TECHNICAL_NOTES.md › Signing.

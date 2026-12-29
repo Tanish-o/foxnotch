@@ -157,6 +157,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         registry?.deactivateAll()
         CrashMonitor.sessionEnded()
+        UpdateManager.shared.installWaitingUpdate()
     }
 
     /// Opening the app again (e.g. from Finder or Spotlight) shows Settings.
@@ -181,9 +182,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.featuresChanged()
     }
 
-    /// Drops shortcuts saved for features that no longer exist (e.g. the
-    /// Notifications feature removed from Phase 1), so they don't hold on to
-    /// a system-wide key combination.
+    /// Drops shortcuts saved for features that no longer exist , so they
+    /// don't hold on to a system-wide key combination.
     private func knownShortcuts(_ shortcuts: [ShortcutAction: KeyShortcut]) -> [ShortcutAction: KeyShortcut] {
         shortcuts.filter { action, _ in
             guard let feature = action.featureID else { return true }

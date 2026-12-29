@@ -1,0 +1,48 @@
+name: Build
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Show Xcode version
+        run: xcodebuild -version
+      - name: Build
+        run: >
+          xcodebuild
+          -project FoxNotch.xcodeproj
+          -scheme FoxNotch
+          -configuration Debug
+          -derivedDataPath build/DerivedData
+          build
+      - name: Check the updater
+        run: build/DerivedData/Build/Products/Debug/FoxNotch.app/Contents/MacOS/FoxNotch --test-updates
+      - name: Check AI usage readers
+        run: build/DerivedData/Build/Products/Debug/FoxNotch.app/Contents/MacOS/FoxNotch --test-ai-usage
+      - name: Check the fox
+        run: build/DerivedData/Build/Products/Debug/FoxNotch.app/Contents/MacOS/FoxNotch --test-fox
+      - name: Check the home screen
+        run: build/DerivedData/Build/Products/Debug/FoxNotch.app/Contents/MacOS/FoxNotch --test-home
+      - name: Check the island
+        run: build/DerivedData/Build/Products/Debug/FoxNotch.app/Contents/MacOS/FoxNotch --test-island
+      - name: Build universal Release
+        run: >
+          xcodebuild
+          -project FoxNotch.xcodeproj
+          -scheme FoxNotch
+          -configuration Release
+          -destination "generic/platform=macOS"
+          -derivedDataPath build/DerivedData
+          build

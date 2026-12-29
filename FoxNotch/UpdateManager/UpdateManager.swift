@@ -1,9 +1,12 @@
 import AppKit
 import Observation
 
-/// Checks GitHub Releases for a newer version.
+/// Keeps FOXNOTCH up to date from GitHub Releases: on by default, checked
+/// once a day.
 ///
-/// Only one request is made: `GET api.github.com/repos/<repo>/releases/latest`.
+/// `GET api.github.com/repos/<repo>/releases/latest` says whether there is a
+/// newer version; its disk image is then downloaded and checked by
+/// `UpdateInstaller`, and installed on restart or when FOXNOTCH quits.
 /// No personal data is sent. Checks are skipped until a repository is set in
 /// Info.plist (`FNGitHubRepository`, e.g. "owner/foxnotch") and can be
 /// switched off in Settings.
@@ -17,6 +20,9 @@ final class UpdateManager {
         case checking
         case upToDate
         case available(version: String, url: URL)
+        case downloading(version: String)
+        /// Downloaded and checked; installed on restart or quit.
+        case ready(version: String)
         case failed(String)
         case notConfigured
     }
@@ -25,6 +31,8 @@ final class UpdateManager {
     private(set) var lastChecked: Date? = UserDefaults.standard.object(forKey: "lastUpdateCheck") as? Date
 
     @ObservationIgnored private var settings: AppSettings?
+    @ObservationIgnored private var staged: UpdateInstaller.StagedUpdate?
+    @ObservationIgnored private var relaunches = false
 
     var repository: String? {
         guard let value = Bundle.main.object(forInfoDictionaryKey: "FNGitHubRepository") as? String,
@@ -68,7 +76,9 @@ final class UpdateManager {
             }
             return
         }
-        guard let url = URL(string: "https://api.github.com/repos/\(repository)/releases/latest") else { return }
+        // One at a time; a check from the menu may arrive during another.
+        guard !isBusy,
+              let url = URL(string: "https://api.github.com/repos/\(repository)/releases/latest") else { return }
         state = .checking
 
         var request = URLRequest(url: url)
@@ -82,13 +92,11 @@ final class UpdateManager {
                 throw URLError(.badServerResponse)
             }
             let release = try JSONDecoder().decode(Release.self, from: data)
-            lastChecked = .now
-            UserDefaults.standard.set(lastChecked, forKey: "lastUpdateCheck")
+            setLastChecked(.now)
 
             let latest = release.tagName.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
             if Self.isVersion(latest, newerThan: currentVersion), let page = URL(string: release.htmlURL) {
-                state = .available(version: latest, url: page)
-                offerUpdate(version: latest, notes: release.name, url: page)
+                await update(to: latest, release: release, page: page, userInitiated: userInitiated)
             } else {
                 state = .upToDate
                 if userInitiated {
@@ -102,6 +110,82 @@ final class UpdateManager {
                 showAlert(title: "Couldn't check for updates", message: error.localizedDescription)
             }
         }
+    }
+
+    // MARK: - Installing
+
+    var isBusy: Bool {
+        switch state {
+        case .checking, .downloading: true
+        default: false
+        }
+    }
+
+    private func setLastChecked(_ date: Date?) {
+        lastChecked = date
+        UserDefaults.standard.set(date, forKey: "lastUpdateCheck")
+    }
+
+    /// Downloads and checks the new version, then offers to restart into it.
+    /// Copies that can't replace themselves are sent to the release page.
+    private func update(to version: String, release: Release, page: URL, userInitiated: Bool) async {
+        if let staged, staged.version == version {
+            state = .ready(version: version)
+            // Asked once; after "Later" it installs when FOXNOTCH quits.
+            if userInitiated { offerRestart(version: version) }
+            return
+        }
+        state = .available(version: version, url: page)
+        guard let requirement = UpdateInstaller.requirementForSelfUpdate(), let image = release.diskImage else {
+            offerUpdate(version: version, notes: release.name, url: page)
+            return
+        }
+        // With automatic updates off, only a check the user asked for gets
+        // here, and nothing is downloaded without asking.
+        if settings?.autoCheckForUpdates != true, !confirmDownload(version: version) { return }
+
+        state = .downloading(version: version)
+        do {
+            let update = try await UpdateInstaller.download(image, version: version, replacing: Bundle.main.bundleURL,
+                                                            requirement: requirement)
+            if let staged { try? FileManager.default.removeItem(at: staged.folder) }
+            staged = update
+            state = .ready(version: version)
+            offerRestart(version: version)
+        } catch let error as UpdateInstaller.InstallError {
+            // Trying again won't help, so the user decides.
+            Log.updates.error("Update refused: \(error.localizedDescription, privacy: .public)")
+            state = .available(version: version, url: page)
+            offerUpdate(version: version, notes: error.localizedDescription, url: page)
+        } catch {
+            Log.updates.error("Update download failed: \(error.localizedDescription, privacy: .public)")
+            state = .failed(error.localizedDescription)
+            setLastChecked(nil)   // Try again at the next background check.
+            if userInitiated {
+                showAlert(title: "Couldn't download the update", message: error.localizedDescription)
+            }
+        }
+    }
+
+    /// Quits, installs the waiting update and opens FOXNOTCH again.
+    func restartToUpdate() {
+        guard staged != nil else { return }
+        relaunches = true
+        NSApp.terminate(nil)
+    }
+
+    /// Call last on quit: puts a waiting update in place.
+    func installWaitingUpdate() {
+        guard let staged else { return }
+        self.staged = nil
+        let app = Bundle.main.bundleURL
+        do {
+            try UpdateInstaller.install(staged, replacing: app)
+            Log.updates.info("Updated to \(staged.version, privacy: .public)")
+        } catch {
+            Log.updates.error("Update install failed: \(error.localizedDescription, privacy: .public)")
+        }
+        if relaunches { UpdateInstaller.relaunchAfterExit(app) }
     }
 
     /// Compares dotted numeric versions ("1.10.0" > "1.9.2").
@@ -128,6 +212,26 @@ final class UpdateManager {
         }
     }
 
+    private func confirmDownload(version: String) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "FOXNOTCH \(version) is available"
+        alert.informativeText = "You have version \(currentVersion). Do you want to download and install it?"
+        alert.addButton(withTitle: "Install")
+        alert.addButton(withTitle: "Later")
+        NSApp.activate()
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    private func offerRestart(version: String) {
+        let alert = NSAlert()
+        alert.messageText = "FOXNOTCH \(version) is ready"
+        alert.informativeText = "Restart FOXNOTCH to finish updating. If you choose Later, it's installed the next time FOXNOTCH quits."
+        alert.addButton(withTitle: "Restart Now")
+        alert.addButton(withTitle: "Later")
+        NSApp.activate()
+        if alert.runModal() == .alertFirstButtonReturn { restartToUpdate() }
+    }
+
     private func showAlert(title: String, message: String) {
         let alert = NSAlert()
         alert.messageText = title
@@ -136,15 +240,31 @@ final class UpdateManager {
         alert.runModal()
     }
 
-    private struct Release: Decodable {
+    struct Release: Decodable {
+        struct Asset: Decodable {
+            let name: String
+            let url: URL
+
+            enum CodingKeys: String, CodingKey {
+                case name
+                case url = "browser_download_url"
+            }
+        }
+
         let tagName: String
         let htmlURL: String
         let name: String?
+        let assets: [Asset]
+
+        /// The release's disk image, if it has one.
+        var diskImage: URL? {
+            assets.first { $0.name.hasSuffix(".dmg") && $0.url.scheme == "https" && $0.url.host() == "github.com" }?.url
+        }
 
         enum CodingKeys: String, CodingKey {
             case tagName = "tag_name"
             case htmlURL = "html_url"
-            case name
+            case name, assets
         }
     }
 }

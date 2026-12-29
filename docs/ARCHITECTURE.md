@@ -14,8 +14,8 @@ FOXNOTCH is a single macOS app target written in Swift. SwiftUI draws every view
 ```
 FoxNotch/
 ├── App/              main.swift (lifecycle + agent helper modes), AppDelegate (wiring), AppIdentity
-├── Core/             IslandFeature protocol, FeatureRegistry, IslandController (state machine), ActivityManager, IslandNotice (notification kinds + filter)
-│                     (priorities), IslandCompanion, SecretStore (Keychain), Network, Log, observe()
+├── Core/             IslandFeature protocol, FeatureRegistry, IslandController (state machine), ActivityManager (priorities),
+│                     IslandNotice (notification kinds + filter), IslandCompanion, SecretStore (Keychain), Network, Log, observe()
 ├── IslandWindow/     IslandPanel (NSPanel), IslandWindowController (placement, hover), NotchGeometry
 ├── IslandUI/         IslandRootView, IslandShape, IslandGlowView, AppsLauncher (Apps button + feature grid), shared components
 ├── Appearance/       Theme (colours, fonts)
@@ -23,7 +23,7 @@ FoxNotch/
 ├── Settings/         AppSettings (UserDefaults), SettingsView, feature panes, SettingsWindowController
 ├── Permissions/      Status and System Settings links for each permission
 ├── Hotkeys/          KeyShortcut, HotKeyManager (Carbon), ShortcutRecorder
-├── UpdateManager/    GitHub Releases check
+├── UpdateManager/    GitHub Releases check, signature-checked install
 ├── System/           FoxNotchMenu (the right-click menu), LoginItem, CrashMonitor
 ├── Metrics/          Shared system readings: MetricModels, Collectors/ (CPU + processes, memory,
 │                     GPU, thermal, power, fans, network, storage), MetricViews (rings, bars,
@@ -40,7 +40,9 @@ FoxNotch/
 │   ├── Music/          MediaSource protocol, Apple Music and Spotify sources, MediaController, views
 │   ├── Calendar/       CalendarService (EventKit), views
 │   ├── AIUsage/        "AI Agents": Agents/ (discovery, sign-in, usage, Codex app-server client,
-│   │                   Claude status-line bridge), Tasks/ (hook bridge + installer, task monitor)
+│   │                   Claude status-line bridge), Tasks/ (hook bridge + installer, task monitor),
+│   │                   Usage/ (log parsers, pricing, local usage archive)
+│   ├── Focus/          Pomodoro sessions, breaks, countdowns, distraction control, break overlay
 │   ├── LiveSports/     football and cricket scores with the user's own API key
 │   ├── FileTransfers/  download progress from the Downloads folder
 │   └── PhoneActivities/ documents why iPhone Live Activities can't be shown (no public API)
@@ -93,7 +95,7 @@ At any moment the island shows exactly one mode, picked by priority:
 | Priority | Mode | When | Size |
 |---|---|---|---|
 | 1 | `expanded(feature)` | Pointer over the island, or opened by click/shortcut | ~590 × (notch + feature height) |
-| 2 | `alert(id)` | A queued alert is showing (no Phase 1 feature uses this yet) | ~420 × (notch + 58) |
+| 2 | `alert(id)` | A queued alert is showing (e.g. a system event) | ~420 × (notch + 58) |
 | 3 | `live(feature)` | A feature has a live activity (e.g. music playing) | notch + side "wings" |
 | 4 | `idle` | Nothing else | Exactly the notch |
 
@@ -153,7 +155,7 @@ Feature switches are stored as the set of *disabled* IDs, so new features start 
 
 ## Concurrency
 
-- Swift 5 language mode, minimal strict-concurrency checking (moving to Swift 6 is on the task board).
+- Swift 5 language mode, minimal strict-concurrency checking.
 - All UI, feature and controller types are `@MainActor`.
 - AppleScript runs on its own serial queue (`AppleScriptRunner`).
 - C callbacks (Carbon hotkeys) are delivered on the main run loop and enter the main actor with `MainActor.assumeIsolated`.
@@ -173,4 +175,3 @@ Live activities name their "Around the notch" switch in `LiveActivity.indicator`
 ## Navigating between views
 
 `IslandController.navigableFeatures` (enabled, running features in island order) and `navigate(by:)` are the model; `select(_:direction:)` records which way the view changed so `IslandRootView` can slide the new view in from that side. Input lives in the window layer: `IslandWindowController` turns trackpad scroll phases into steps through `IslandSwipeTracker` and handles ← / → / Escape (`IslandKeyCommand`) that reach `IslandPanel.keyDown`; it also decides when the panel may take keyboard focus (`updateKeyFocus`). VoiceOver uses the same `navigate(by:)` through accessibility actions.
-

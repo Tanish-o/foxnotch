@@ -1,7 +1,6 @@
 import Foundation
 
-/// What the island's glow says about what the Mac is doing (the Smart
-/// Reactive Island, DECISIONS A50). Derived only from real state the island
+/// What the island's glow says about what the Mac is doing . Derived only from real state the island
 /// already has: its mode, the alert showing and the live activity on top.
 /// Nothing here samples or polls; it changes when that state changes.
 enum IslandMood: Equatable {

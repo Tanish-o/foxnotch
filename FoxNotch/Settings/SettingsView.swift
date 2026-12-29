@@ -913,12 +913,19 @@ private struct AboutSettingsView: View {
             }
 
             Section("Software Update") {
-                Toggle("Check for updates automatically", isOn: $settings.autoCheckForUpdates)
+                Toggle(isOn: $settings.autoCheckForUpdates) {
+                    Text("Keep FOXNOTCH up to date automatically")
+                    Caption("Downloads new versions from GitHub and installs them when FOXNOTCH restarts.")
+                }
                 LabeledContent {
-                    Button("Check Now") {
-                        Task { await updates.check(userInitiated: true) }
+                    if case .ready = updates.state {
+                        Button("Restart to Update") { updates.restartToUpdate() }
+                    } else {
+                        Button("Check Now") {
+                            Task { await updates.check(userInitiated: true) }
+                        }
+                        .disabled(updates.isBusy)
                     }
-                    .disabled(updates.state == .checking)
                 } label: {
                     HStack(spacing: 6) {
                         Text("FOXNOTCH \(updates.displayVersion)")
@@ -987,6 +994,8 @@ private struct AboutSettingsView: View {
         case .checking: return "Checking…"
         case .upToDate: return "You have the latest version."
         case .available(let version, _): return "Version \(version) is available."
+        case .downloading(let version): return "Downloading version \(version)…"
+        case .ready(let version): return "Version \(version) is ready to install."
         case .failed: return "The last check failed."
         case .notConfigured: return notConfiguredText
         case .idle:

@@ -2,9 +2,8 @@ import Foundation
 import UserNotifications
 
 /// Optional macOS notification when an agent's task finishes (Settings ›
-/// AI & Activities, off by default; owner request 2026-12-17, DECISIONS
-/// A40). FOXNOTCH only posts its own notification; it never reads or
-/// mirrors other apps' notifications (D8 still stands).
+/// AI & Activities, off by default). FOXNOTCH only posts its own
+/// notification; it never reads or mirrors other apps' notifications.
 ///
 /// The text is what the island shows: the agent, the outcome and, if the
 /// user allows task text, the first line of the prompt. One notification

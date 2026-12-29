@@ -3,7 +3,7 @@ import Foundation
 /// The kinds of banners FOXNOTCH can show in the island, each with its own
 /// on/off switch in Settings › Notifications. Only things FOXNOTCH really
 /// shows are listed here. These are FOXNOTCH's own island banners, not macOS
-/// notifications (FOXNOTCH doesn't read or mirror those; DECISIONS D8).
+/// notifications (FOXNOTCH doesn't read or mirror those).
 ///
 /// Turning a kind off hides its banner only: whatever produces it keeps
 /// running (monitoring, the fox's reactions, Home widgets, the feature's
