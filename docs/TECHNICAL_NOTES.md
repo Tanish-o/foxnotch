@@ -140,6 +140,7 @@ FOXNOTCH doesn't read other apps' notifications. What was learned while investig
 - `UpdateManager` checks `GET https://api.github.com/repos/<repo>/releases/latest` at most once a day. The repository comes from `FN_GITHUB_REPOSITORY` in `Config/FoxNotch.xcconfig` (`FNGitHubRepository` in `Info.plist`); if it is empty, no request is made.
 - `UpdateInstaller` installs in place. The release's `.dmg` is downloaded, mounted out of sight, and the app is copied next to the installed one. That copy must be intact, meet the running app's designated requirement (`SecStaticCodeCheckValidity`, all architectures, nested code) and have the release's version. It is swapped in with `replaceItemAt` as FOXNOTCH quits, or at once with "Restart Now".
 - The code signature is the only trust anchor, so there is no appcast and no separate update key.
+- Releases are signed with one self-signed certificate (`scripts/make-signing-certificate.sh`), so every release has the same requirement and macOS keeps permissions across updates. They are not notarised, so Gatekeeper asks once on first install.
 - An ad-hoc signature's requirement is the hash of that one build, so nothing else can meet it. Those copies, apps macOS runs translocated, and apps in folders that can't be written to open the release page instead.
 
 ## Signing and permissions during development

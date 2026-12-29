@@ -22,7 +22,7 @@ body:
     id: version
     attributes:
       label: FOXNOTCH version
-      placeholder: 1.0.0, or a commit if you built from source
+      placeholder: 0.0.1, or a commit if you built from source
     validations:
       required: true
   - type: input

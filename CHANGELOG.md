@@ -2,25 +2,9 @@
 
 All notable changes to FOXNOTCH. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.0.1
 
-### Added
-- **Focus timer:** Pomodoro sessions, breaks and countdowns, with focus profiles, optional distraction control and a full-screen break.
-- **AI agents:** token usage history, live Claude Code limits, task progress read from local logs, and OpenCode support.
-- A guided welcome on first launch, including the optional permissions.
-- Notification settings for each kind of island banner, with muting for individual Bluetooth devices.
-- Personalisation settings, including the view the island opens on.
-- Moving between views with trackpad swipes and the arrow keys.
-- Reordering of the tiles in the Apps launcher.
-
-### Changed
-- **Automatic updates:** new versions are downloaded from GitHub, checked against FOXNOTCH's own code signature and installed on restart or quit. On by default. Copies built from source are still sent to the release page.
-- Animations pause while the displays sleep or the session is inactive, and FOXNOTCH responds to Low Power Mode.
-- Theme colours adapt to Increase Contrast.
-
-## 1.0.0 (2026-12-14)
-
-First public release.
+First release.
 
 ### Island
 - A Dynamic Island around the MacBook notch: black and seamless with the notch when idle, with a soft purple glow, expanding on hover or click.
@@ -34,7 +18,8 @@ First public release.
 - **Calendar:** upcoming events from Apple Calendar with a live countdown; data stays on your Mac.
 - **System events:** volume, brightness, charger, battery, Wi-Fi and Bluetooth changes shown in the island instead of the macOS indicators.
 - **System Stats:** CPU, GPU, memory, thermals, power, network and storage, sampled only while open.
-- **AI agents:** discovers Claude Code, Codex and Gemini CLI, shows the usage limits they report, and task progress through each agent's official hooks (opt-in).
+- **AI agents:** discovers Claude Code, Codex, Gemini CLI and OpenCode, and shows the usage limits they report, token history and task progress. Hooks are opt-in.
+- **Focus timer:** Pomodoro sessions, breaks and countdowns, with focus profiles, optional distraction control and a full-screen break.
 - **Activities:** live football and cricket scores with your own API key; downloads in progress.
 
 ### FOX Companion
@@ -42,5 +27,10 @@ First public release.
 - Right-click the fox (or the island) for FOXNOTCH's menu: open features, Settings, switch FOXNOTCH or the fox on and off, check for updates, quit. FOXNOTCH has no menu bar icon and no Dock icon.
 
 ### App
-- Settings in the style of System Settings, launch at login, update check against GitHub Releases (opens the release page, never downloads by itself), crash detection that never uploads anything.
+- Settings in the style of System Settings, launch at login, crash detection that never uploads anything.
 - No account, no analytics, no tracking.
+- Automatic updates from GitHub Releases, on by default. Each update is checked against FOXNOTCH's own signature before it is installed.
+- A guided welcome on first launch, including the optional permissions.
+- Notification settings for each kind of island banner, with muting for individual Bluetooth devices.
+- Moving between views with trackpad swipes and the arrow keys, and reordering of the tiles in the Apps launcher.
+- Animations pause while the displays sleep, and FOXNOTCH responds to Low Power Mode and Increase Contrast.

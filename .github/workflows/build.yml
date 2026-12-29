@@ -1,21 +1,27 @@
+# Every push is built and checked. On main, a change to the app is then
+# released, and installed copies update themselves to it.
 name: Build
 
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Never stop a release halfway.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   checks:
-    name: Debug build and checks
+    name: Checks
     runs-on: macos-15
     timeout-minutes: 30
+    env:
+      APP: build/DerivedData/Build/Products/Debug/FoxNotch.app/Contents/MacOS/FoxNotch
     steps:
       - uses: actions/checkout@v5
       - name: Show Xcode version
@@ -29,27 +35,99 @@ jobs:
           -derivedDataPath build/DerivedData
           build
       - name: Check the updater
-        run: build/DerivedData/Build/Products/Debug/FoxNotch.app/Contents/MacOS/FoxNotch --test-updates
+        run: $APP --test-updates
       - name: Check AI usage readers
-        run: build/DerivedData/Build/Products/Debug/FoxNotch.app/Contents/MacOS/FoxNotch --test-ai-usage
+        run: $APP --test-ai-usage
       - name: Check the fox
-        run: build/DerivedData/Build/Products/Debug/FoxNotch.app/Contents/MacOS/FoxNotch --test-fox
+        run: $APP --test-fox
       - name: Check the home screen
-        run: build/DerivedData/Build/Products/Debug/FoxNotch.app/Contents/MacOS/FoxNotch --test-home
+        run: $APP --test-home
       - name: Check the island
-        run: build/DerivedData/Build/Products/Debug/FoxNotch.app/Contents/MacOS/FoxNotch --test-island
-  release:
-    name: Universal Release build
+        run: $APP --test-island
+
+  package:
+    name: Disk image
     runs-on: macos-15
     timeout-minutes: 30
+    outputs:
+      release: ${{ steps.version.outputs.release }}
+      version: ${{ steps.version.outputs.version }}
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v5
-      - name: Build
-        run: >
-          xcodebuild
-          -project FoxNotch.xcodeproj
-          -scheme FoxNotch
-          -configuration Release
-          -destination "generic/platform=macOS"
-          -derivedDataPath build/DerivedData
-          build
+        with:
+          fetch-depth: 0
+      - name: Choose the version and certificate
+        id: version
+        env:
+          # Only main sees the real certificate.
+          CERTIFICATE: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && secrets.RELEASE_CERTIFICATE || '' }}
+        run: |
+          VERSION=$(scripts/next-version.sh)
+          RELEASE=false
+          if [[ -n "$CERTIFICATE" ]]; then
+            base64 --decode <<<"$CERTIFICATE" > "$RUNNER_TEMP/release.p12"
+            [[ -n "$VERSION" ]] && RELEASE=true
+          else
+            [[ "$GITHUB_REF" == refs/heads/main ]] && echo "::warning::No release: the RELEASE_CERTIFICATE secret is not set. See CONTRIBUTING.md."
+            scripts/make-signing-certificate.sh "$RUNNER_TEMP/release.p12"
+          fi
+          echo "release=$RELEASE" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION:-0.0.0}" >> "$GITHUB_OUTPUT"
+      - name: Build the disk image
+        env:
+          FOXNOTCH_VERSION: ${{ steps.version.outputs.version }}
+          FOXNOTCH_BUILD: ${{ github.run_number }}
+        run: |
+          FOXNOTCH_SIGN_IDENTITY=$(scripts/ci-import-certificate.sh "$RUNNER_TEMP/release.p12")
+          export FOXNOTCH_SIGN_IDENTITY
+          rm "$RUNNER_TEMP/release.p12"
+          scripts/build-release.sh --skip-notarize
+          mv "build/dist/FOXNOTCH-$FOXNOTCH_VERSION.dmg" build/dist/FOXNOTCH.dmg
+      - name: Check that installed copies will accept it
+        env:
+          RELEASE: ${{ steps.version.outputs.release }}
+        run: |
+          # As on other people's Macs, where the certificate isn't trusted.
+          sudo security remove-trusted-cert -d "$RUNNER_TEMP/release.pem"
+          mount() { mkdir -p "$2"; hdiutil attach "$1" -readonly -nobrowse -mountpoint "$2" >/dev/null; }
+          mount build/dist/FOXNOTCH.dmg "$RUNNER_TEMP/new"
+          OLD="$RUNNER_TEMP/new"
+          # The updater accepts what meets the installed app's requirement.
+          if [[ "$RELEASE" == true ]] && gh release download --pattern FOXNOTCH.dmg --dir "$RUNNER_TEMP/last"; then
+            mount "$RUNNER_TEMP/last/FOXNOTCH.dmg" "$RUNNER_TEMP/old"
+            OLD="$RUNNER_TEMP/old"
+          fi
+          REQUIREMENT=$(codesign -d -r- "$OLD/FOXNOTCH.app" 2>/dev/null | sed -n 's/^.*designated => //p')
+          echo "Requirement: $REQUIREMENT"
+          grep -q certificate <<<"$REQUIREMENT"
+          codesign --verify --deep --strict --verbose=2 "-R=$REQUIREMENT" "$RUNNER_TEMP/new/FOXNOTCH.app"
+      - uses: actions/upload-artifact@v4
+        if: steps.version.outputs.release == 'true'
+        with:
+          name: FOXNOTCH
+          path: build/dist/FOXNOTCH.dmg
+
+  publish:
+    name: Release
+    needs: [checks, package]
+    if: needs.package.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.package.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: FOXNOTCH
+      - name: Publish
+        run: |
+          # This version's changelog section, or a list of the changes.
+          awk -v v="$VERSION" '/^## /{on=($2==v); next} on' CHANGELOG.md > notes.md
+          NOTES=(--notes-file notes.md)
+          grep -q '[^[:space:]]' notes.md || NOTES=(--generate-notes)
+          gh release create "v$VERSION" FOXNOTCH.dmg --target "$GITHUB_SHA" --title "FOXNOTCH $VERSION" --latest "${NOTES[@]}"

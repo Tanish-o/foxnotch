@@ -17,6 +17,8 @@
 # Environment:
 #   FOXNOTCH_SIGN_IDENTITY   codesign identity (default "Developer ID Application")
 #   FOXNOTCH_TEAM            team ID for the build (default: from Local.xcconfig)
+#   FOXNOTCH_VERSION         version to build (default: MARKETING_VERSION)
+#   FOXNOTCH_BUILD           build number (default: CURRENT_PROJECT_VERSION)
 #   FOXNOTCH_NOTARY_PROFILE  notarytool keychain profile (default FOXNOTCH_NOTARY)
 set -euo pipefail
 
@@ -39,6 +41,8 @@ BUILD_ARGS=(-project FoxNotch.xcodeproj -scheme FoxNotch -configuration Release
   CODE_SIGN_STYLE=Manual "CODE_SIGN_IDENTITY=$IDENTITY" OTHER_CODE_SIGN_FLAGS=--timestamp
   ENABLE_HARDENED_RUNTIME=YES)
 [[ -n "${FOXNOTCH_TEAM:-}" ]] && BUILD_ARGS+=("DEVELOPMENT_TEAM=$FOXNOTCH_TEAM")
+[[ -n "${FOXNOTCH_VERSION:-}" ]] && BUILD_ARGS+=("MARKETING_VERSION=$FOXNOTCH_VERSION")
+[[ -n "${FOXNOTCH_BUILD:-}" ]] && BUILD_ARGS+=("CURRENT_PROJECT_VERSION=$FOXNOTCH_BUILD")
 xcodebuild "${BUILD_ARGS[@]}" clean build | grep -E "error|warning: |\*\* BUILD" || true
 [[ -d "$APP" ]] || { echo "Build failed"; exit 1; }
 
@@ -85,7 +89,7 @@ if [[ $NOTARIZE == 1 ]]; then
   xcrun stapler staple "$DMG"
   spctl --assess --type open --context context:primary-signature --verbose "$DMG"
 else
-  echo "› Skipped notarisation (--skip-notarize): this DMG is for local checks only."
+  echo "› Skipped notarisation (--skip-notarize): macOS will ask people to confirm before opening the app."
 fi
 
 shasum -a 256 "$DMG"

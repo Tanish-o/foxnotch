@@ -2,7 +2,9 @@
 // Per-developer settings (e.g. DEVELOPMENT_TEAM) go in Config/Local.xcconfig,
 // which is gitignored. See Config/Local.xcconfig.example.
 
-MARKETING_VERSION = 1.0.0
+// The first version of a series; releases count up from it
+// (scripts/next-version.sh).
+MARKETING_VERSION = 0.0.1
 CURRENT_PROJECT_VERSION = 1
 PRODUCT_BUNDLE_IDENTIFIER = com.foxnotch.app
 // Shown in Finder, the menu bar and alerts.

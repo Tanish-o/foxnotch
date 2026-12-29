@@ -64,25 +64,18 @@ APP=build/DerivedData/Build/Products/Debug/FoxNotch.app/Contents/MacOS/FoxNotch
 
 ## Maintainer tasks
 
-### Build a release
+### Release
 
-`scripts/build-release.sh` builds a universal app, signs it with a Developer ID certificate, and creates and notarises `build/dist/FOXNOTCH-<version>.dmg`. It never publishes anything. The one-time setup is described at the top of the script.
+Merging to `main` is all it takes. If the app changed and every check passes, GitHub Actions builds a signed `FOXNOTCH.dmg` and publishes it, and installed copies update themselves within about a day.
 
-To make a DMG for local checks only:
+- **Version:** counted up automatically (0.0.1, 0.0.2, …). For a bigger step, raise `MARKETING_VERSION` in `Config/FoxNotch.xcconfig`, for example to `0.1.0`.
+- **Release notes:** the changelog section with that version's number, or a generated list if there isn't one.
 
-```bash
-scripts/build-release.sh --skip-notarize
-```
+**One-time setup:** run `scripts/setup-release-signing.sh` on a Mac. It makes the signing certificate and saves it as the `RELEASE_CERTIFICATE` secret. Until that exists, nothing is released.
 
-### Publish a release
+Keep a private backup of the certificate and never replace it. Installed copies only accept updates signed with it, so with a different one everyone has to update by hand once. That includes moving to an Apple Developer ID later.
 
-Installed copies update themselves from the latest GitHub release, so each release needs:
-
-1. A higher `MARKETING_VERSION` in `Config/FoxNotch.xcconfig`, and a dated section in the changelog.
-2. A tag with the same number, such as `v1.1.0`. The updater refuses a disk image whose version differs from its tag.
-3. The notarised disk image attached to the release. Add it while the release is still a draft: copies that check before it is there are sent to the release page instead.
-
-Sign every release with the same Developer ID team. The updater only installs an app signed by the same developer as the installed one, so after a change of team everyone has to update by hand once.
+To make a disk image locally, use `scripts/build-release.sh`. The options are described at the top of the script.
 
 ### Regenerate brand assets
 

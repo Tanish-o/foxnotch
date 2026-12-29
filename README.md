@@ -65,7 +65,18 @@ It also has Light, Dark and System appearance, global keyboard shortcuts, launch
 
 **Requirements:** macOS 15 Sequoia or later, on Apple silicon or Intel. FOXNOTCH is developed on a 14-inch MacBook Pro (M4); other Macs are not yet tested.
 
-There is no signed download yet, so for now you build FOXNOTCH from source with Xcode 16 or later:
+1. **[Download FOXNOTCH](https://github.com/Tanish-o/foxnotch/releases/latest/download/FOXNOTCH.dmg)**, open the disk image and drag FOXNOTCH to **Applications**.
+2. Open it from Applications. macOS says it can't verify the app, because FOXNOTCH isn't notarised by Apple. Click **Done**.
+3. Go to **System Settings › Privacy & Security**, scroll down and click **Open Anyway**. You only do this once.
+
+FOXNOTCH then keeps itself up to date. Each update must carry the same signature as the copy you installed, or it is refused.
+
+FOXNOTCH has no Dock or menu bar icon. Look for the island around the notch, and **right-click the fox or the island** for the menu.
+
+<details>
+<summary><b>Build from source</b></summary>
+
+With Xcode 16 or later:
 
 ```bash
 git clone https://github.com/Tanish-o/foxnotch.git
@@ -75,7 +86,9 @@ cp -R build/DerivedData/Build/Products/Release/FoxNotch.app /Applications/
 open /Applications/FoxNotch.app
 ```
 
-FOXNOTCH has no Dock or menu bar icon. Look for the island around the notch, and **right-click the fox or the island** for the menu.
+Copies you build yourself don't update themselves.
+
+</details>
 
 <details>
 <summary><b>Uninstall</b></summary>
